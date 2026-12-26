@@ -322,6 +322,7 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
         mid: Long,
         name: String,
         face: String = "",
+        defaultToDynamics: Boolean = false,
         onFollowChanged: ((Boolean) -> Unit)? = null
     ) {
         if (mid <= 0L) return
@@ -337,7 +338,8 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
             onSelectVideo = { item ->
                 openVideoPlayer(item.bvid, item.aid, item.cid, item.title, item.upName)
             },
-            onFollowChanged = onFollowChanged
+            onFollowChanged = onFollowChanged,
+            defaultToDynamics = defaultToDynamics
         ).show()
     }
 

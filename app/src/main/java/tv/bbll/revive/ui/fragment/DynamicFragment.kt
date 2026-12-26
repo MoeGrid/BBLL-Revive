@@ -102,6 +102,7 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
                         mid = mid,
                         name = entry.name,
                         face = entry.avatarUrl.orEmpty(),
+                        defaultToDynamics = true,
                         onFollowChanged = { isNowFollowing ->
                             if (!isAdded) return@showUpProfileDialog
                             if (!isNowFollowing) {

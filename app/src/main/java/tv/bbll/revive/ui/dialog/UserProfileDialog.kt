@@ -73,7 +73,8 @@ class UserProfileDialog(
     private val onOpenFollowers: (() -> Unit)? = null,
     private val onSwitchAccount: (() -> Unit)? = null,
     private val onSignedOut: (() -> Unit)? = null,
-    private val onFollowChanged: ((Boolean) -> Unit)? = null
+    private val onFollowChanged: ((Boolean) -> Unit)? = null,
+    private val defaultToDynamics: Boolean = false
 ) : Dialog(context) {
 
     private enum class Tab { VIDEOS, DYNAMICS, COLLECTIONS }
@@ -81,7 +82,7 @@ class UserProfileDialog(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private var activeTab: Tab = Tab.VIDEOS
+    private var activeTab: Tab = if (defaultToDynamics) Tab.DYNAMICS else Tab.VIDEOS
     private var currentSizeMode: SizeMode? = null
     private var lastDpadKeyCode: Int = 0
     private var lastDpadTimeMs: Long = 0L
@@ -203,14 +204,23 @@ class UserProfileDialog(
         }
 
         setContentView(root)
+        videosRecycler.visibility = if (activeTab == Tab.VIDEOS) View.VISIBLE else View.GONE
+        dynamicsRecycler.visibility = if (activeTab == Tab.DYNAMICS) View.VISIBLE else View.GONE
+        collectionsContainer.visibility = if (activeTab == Tab.COLLECTIONS) View.VISIBLE else View.GONE
         updateTabStyles(dp, focusColor, activeColor)
 
-        // Load profile metadata + default 投稿 videos
+        // Load profile metadata + initial tab content
         loadProfileHeaderInfo()
-        loadVideos(append = false)
+        if (activeTab == Tab.DYNAMICS) {
+            loadDynamics(append = false)
+        } else {
+            loadVideos(append = false)
+        }
 
         if (isSelf) {
             (btnFollowing ?: tabVideos).requestFocus()
+        } else if (activeTab == Tab.DYNAMICS) {
+            tabDynamics.requestFocus()
         } else {
             tabVideos.requestFocus()
         }
@@ -230,7 +240,7 @@ class UserProfileDialog(
                 else -> SizeMode.EXPANDED
             }
             Tab.DYNAMICS -> when {
-                !dynamicsLoadedOnce -> currentSizeMode ?: SizeMode.COMPACT
+                !dynamicsLoadedOnce -> currentSizeMode ?: if (isSelf) SizeMode.COMPACT else SizeMode.EXPANDED
                 dynamicsAdapter.itemCount == 0 -> SizeMode.COMPACT
                 dynamicsAdapter.itemCount == 1 -> SizeMode.MEDIUM
                 else -> SizeMode.EXPANDED
