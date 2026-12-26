@@ -279,8 +279,11 @@ class MyPlayerControlView @JvmOverloads constructor(
         return null
     }
 
+    private var lastHideElapsedMs: Long = 0L
+
     fun show(preferTopMetadata: Boolean = false) {
         visibility = View.VISIBLE
+        lastHideElapsedMs = 0L
         updateProgress()
         updatePlayPauseButton()
         val target = if (preferTopMetadata) {
@@ -296,13 +299,24 @@ class MyPlayerControlView @JvmOverloads constructor(
     }
 
     fun hide() {
+        val wasVisible = (visibility == View.VISIBLE)
         visibility = View.GONE
         handler.removeCallbacks(hideRunnable)
         handler.removeCallbacks(updateProgressRunnable)
+        if (wasVisible) {
+            lastHideElapsedMs = android.os.SystemClock.elapsedRealtime()
+        }
         onVisibilityChange?.invoke(false)
     }
 
     fun isControllerVisible(): Boolean = visibility == View.VISIBLE
+
+    fun wasRecentlyHidden(windowMs: Long = 1000L): Boolean {
+        val hiddenAt = lastHideElapsedMs
+        if (hiddenAt <= 0L) return false
+        val elapsed = android.os.SystemClock.elapsedRealtime() - hiddenAt
+        return elapsed in 0L..windowMs
+    }
 
     fun resetAutoHide(delayMs: Long = 5000L) {
         handler.removeCallbacks(hideRunnable)

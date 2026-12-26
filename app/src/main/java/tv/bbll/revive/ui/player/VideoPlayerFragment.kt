@@ -1308,6 +1308,8 @@ class VideoPlayerFragment : Fragment() {
                 } else if (ctrl.isControllerVisible()) {
                     ctrl.hide()
                     true
+                } else if (ctrl.wasRecentlyHidden(1000L)) {
+                    true
                 } else false
             }
             else -> false
