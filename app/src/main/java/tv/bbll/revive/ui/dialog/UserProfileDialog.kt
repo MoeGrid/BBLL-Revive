@@ -136,7 +136,13 @@ class UserProfileDialog(
     private lateinit var tabDynamics: TextView
     private lateinit var tabCollections: TextView
 
+    private lateinit var contentRow: LinearLayout
     private lateinit var contentArea: FrameLayout
+    private lateinit var quickJumpRail: LinearLayout
+    private lateinit var quickJumpPosTv: TextView
+    private lateinit var btnJumpHeader: TextView
+    private lateinit var btnJumpTop: TextView
+    private lateinit var btnJumpBottom: TextView
     private lateinit var progressBar: ProgressBar
     private lateinit var emptyOrErrorTv: TextView
     private lateinit var videosRecycler: RecyclerView
@@ -187,6 +193,10 @@ class UserProfileDialog(
 
         root.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
             if (!isShowing) return@addOnGlobalFocusChangeListener
+            if (::quickJumpRail.isInitialized && newFocus != null && isViewDescendant(quickJumpRail, newFocus)) {
+                lastFocusedInActiveList = false
+                return@addOnGlobalFocusChangeListener
+            }
             val rv = currentActiveRecyclerView() ?: return@addOnGlobalFocusChangeListener
             val newInList = newFocus != null && isFocusInsideRecyclerView(rv, newFocus)
             if (newInList) {
@@ -194,7 +204,10 @@ class UserProfileDialog(
                 if (newFocus !== rv) {
                     rv.findContainingViewHolder(newFocus!!)?.bindingAdapterPosition
                         ?.takeIf { it != RecyclerView.NO_POSITION }
-                        ?.let { lastListAdapterPos = it }
+                        ?.let {
+                            lastListAdapterPos = it
+                            updateQuickJumpRail()
+                        }
                 }
                 return@addOnGlobalFocusChangeListener
             }
@@ -277,14 +290,15 @@ class UserProfileDialog(
     }
 
     private fun updateAdaptiveSize(force: Boolean = false) {
-        if (!::contentArea.isInitialized) return
+        if (!::contentRow.isInitialized) return
+        updateQuickJumpRail()
         val mode = computeDesiredSizeMode()
         if (!force && mode == currentSizeMode) return
         currentSizeMode = mode
 
         val dm = context.resources.displayMetrics
         val dp = dm.density
-        val lp = contentArea.layoutParams as LinearLayout.LayoutParams
+        val lp = contentRow.layoutParams as LinearLayout.LayoutParams
         val (targetW, targetH) = when (mode) {
             SizeMode.COMPACT -> {
                 lp.height = (108f * dp).toInt()
@@ -303,7 +317,7 @@ class UserProfileDialog(
                     (dm.heightPixels * 0.88f).toInt().coerceAtLeast((480f * dp).toInt())
             }
         }
-        contentArea.layoutParams = lp
+        contentRow.layoutParams = lp
         window?.setLayout(targetW, targetH)
     }
 
@@ -333,6 +347,12 @@ class UserProfileDialog(
             }
             val rv = currentActiveRecyclerView()
             val focused = currentFocus
+            if (::quickJumpRail.isInitialized && focused != null && isViewDescendant(quickJumpRail, focused)) {
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    returnFocusFromQuickJumpRail()
+                    return true
+                }
+            }
             val focusInList = rv != null && (
                 (focused != null && isFocusInsideRecyclerView(rv, focused)) ||
                     (focused == null && lastFocusedInActiveList)
@@ -399,6 +419,11 @@ class UserProfileDialog(
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (currentPos % span < span - 1 && currentPos + 1 < count) {
                     moveGridFocusTo(rv, currentPos + 1)
+                } else if (::quickJumpRail.isInitialized && quickJumpRail.visibility == View.VISIBLE) {
+                    lastListAdapterPos = currentPos
+                    lastFocusedInActiveList = false
+                    updateQuickJumpRail()
+                    btnJumpTop.requestFocus()
                 }
                 return true
             }
@@ -458,6 +483,7 @@ class UserProfileDialog(
         val safePos = targetPos.coerceIn(0, count - 1)
         lastListAdapterPos = safePos
         lastFocusedInActiveList = true
+        updateQuickJumpRail()
 
         val vh = rv.findViewHolderForAdapterPosition(safePos)
         if (vh != null) {
@@ -509,6 +535,7 @@ class UserProfileDialog(
             if (vh != null) {
                 lastListAdapterPos = safePos
                 lastFocusedInActiveList = true
+                updateQuickJumpRail()
                 vh.itemView.requestFocus()
                 onFocused?.invoke()
             } else if (attempt < 10) {
@@ -790,6 +817,8 @@ class UserProfileDialog(
             ) {
                 toggleFollowUp()
             }.apply {
+                id = View.generateViewId()
+            }.apply {
                 setTypeface(null, Typeface.BOLD)
             }
             btnFollowToggle = followBtn
@@ -891,10 +920,18 @@ class UserProfileDialog(
     }
 
     private fun buildContentArea(dp: Float, focusColor: Int, activeColor: Int): View {
-        contentArea = FrameLayout(context).apply {
+        contentRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
+                1f
+            )
+        }
+        contentArea = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.MATCH_PARENT,
                 1f
             )
         }
@@ -1086,7 +1123,163 @@ class UserProfileDialog(
             )
         }
         area.addView(emptyOrErrorTv)
-        return area
+        contentRow.addView(area)
+
+        quickJumpRail = buildQuickJumpRail(dp, focusColor)
+        contentRow.addView(quickJumpRail)
+        return contentRow
+    }
+
+    private fun buildQuickJumpRail(dp: Float, focusColor: Int): LinearLayout {
+        val rail = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                (68f * dp).toInt(),
+                LinearLayout.LayoutParams.MATCH_PARENT
+            ).apply {
+                marginStart = (10f * dp).toInt()
+            }
+        }
+
+        quickJumpPosTv = TextView(context).apply {
+            text = ""
+            textSize = 11f
+            setTextColor(Color.parseColor("#99FFFFFF"))
+            gravity = Gravity.CENTER
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (10f * dp).toInt()
+            }
+        }
+        rail.addView(quickJumpPosTv)
+
+        fun makeRailButton(label: String, onClick: () -> Unit): TextView {
+            val normalBg = GradientDrawable().apply {
+                setColor(Color.parseColor("#24FFFFFF"))
+                cornerRadius = 10f * dp
+            }
+            val focusedBg = GradientDrawable().apply {
+                setColor(focusColor)
+                cornerRadius = 10f * dp
+            }
+            return TextView(context).apply {
+                id = View.generateViewId()
+                text = label
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                isFocusable = true
+                isFocusableInTouchMode = true
+                isClickable = true
+                background = normalBg
+                setPadding((4f * dp).toInt(), (10f * dp).toInt(), (4f * dp).toInt(), (10f * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = (10f * dp).toInt()
+                }
+                setOnFocusChangeListener { v, hasFocus ->
+                    v.background = if (hasFocus) focusedBg else normalBg
+                }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        btnJumpHeader = makeRailButton("↑ 顶栏") { releaseListFocusToTop() }
+        btnJumpTop = makeRailButton("▲ 顶部") { jumpActiveListToEdge(toBottom = false) }
+        btnJumpBottom = makeRailButton("▼ 底部") { jumpActiveListToEdge(toBottom = true) }
+
+        val topUpTargetId = btnFollowToggle?.id?.takeIf { it != View.NO_ID }
+            ?: btnFollowing?.id?.takeIf { it != View.NO_ID }
+            ?: tabCollections.id
+        btnJumpHeader.nextFocusUpId = topUpTargetId
+        btnJumpHeader.nextFocusDownId = btnJumpTop.id
+        btnJumpHeader.nextFocusRightId = btnJumpHeader.id
+
+        btnJumpTop.nextFocusUpId = btnJumpHeader.id
+        btnJumpTop.nextFocusDownId = btnJumpBottom.id
+        btnJumpTop.nextFocusRightId = btnJumpTop.id
+
+        btnJumpBottom.nextFocusUpId = btnJumpTop.id
+        btnJumpBottom.nextFocusDownId = btnJumpBottom.id
+        btnJumpBottom.nextFocusRightId = btnJumpBottom.id
+
+        rail.addView(btnJumpHeader)
+        rail.addView(btnJumpTop)
+        rail.addView(btnJumpBottom)
+        return rail
+    }
+
+    private fun updateQuickJumpRail() {
+        if (!::quickJumpRail.isInitialized) return
+        val (count, hasMore) = when (activeTab) {
+            Tab.VIDEOS -> videosAdapter.itemCount to videosHasMore
+            Tab.DYNAMICS -> dynamicsAdapter.itemCount to dynamicsHasMore
+            Tab.COLLECTIONS -> if (activeCollection != null) {
+                collectionVideosAdapter.itemCount to colVideosHasMore
+            } else {
+                collectionsAdapter.itemCount to collectionsHasMore
+            }
+        }
+        if (count <= 0) {
+            quickJumpRail.visibility = View.GONE
+            return
+        }
+        quickJumpRail.visibility = View.VISIBLE
+        val displayPos = (lastListAdapterPos + 1).coerceIn(1, count)
+        quickJumpPosTv.text = "$displayPos/$count${if (hasMore) "+" else ""}"
+    }
+
+    private fun returnFocusFromQuickJumpRail() {
+        val rv = currentActiveRecyclerView() ?: return
+        val count = rv.adapter?.itemCount ?: 0
+        if (count <= 0) {
+            releaseListFocusToTop()
+            return
+        }
+        val targetPos = lastListAdapterPos.coerceIn(0, count - 1)
+        if (rv.layoutManager is GridLayoutManager) {
+            moveGridFocusTo(rv, targetPos)
+        } else {
+            lastListAdapterPos = targetPos
+            lastFocusedInActiveList = true
+            updateQuickJumpRail()
+            val vh = rv.findViewHolderForAdapterPosition(targetPos)
+            if (vh != null) {
+                vh.itemView.requestFocus()
+            } else {
+                rv.requestFocus()
+                rv.scrollToPosition(targetPos)
+                focusRecyclerPositionAfterLayout(rv, targetPos, attempt = 0)
+            }
+        }
+    }
+
+    private fun jumpActiveListToEdge(toBottom: Boolean) {
+        val rv = currentActiveRecyclerView() ?: return
+        val count = rv.adapter?.itemCount ?: 0
+        if (count <= 0) return
+        val targetPos = if (toBottom) count - 1 else 0
+        if (rv.layoutManager is GridLayoutManager) {
+            moveGridFocusTo(rv, targetPos)
+        } else {
+            lastListAdapterPos = targetPos
+            lastFocusedInActiveList = true
+            updateQuickJumpRail()
+            rv.requestFocus()
+            rv.scrollToPosition(targetPos)
+            focusRecyclerPositionAfterLayout(rv, targetPos, attempt = 0)
+        }
+        if (toBottom) {
+            triggerLoadMoreForActiveTab()
+        }
     }
 
     private fun currentActiveRecyclerView(): RecyclerView? {
@@ -1127,6 +1320,14 @@ class UserProfileDialog(
             val next = super.focusSearch(focused, direction)
             if (focused != null && (direction == View.FOCUS_DOWN || direction == View.FOCUS_LEFT || direction == View.FOCUS_RIGHT)) {
                 if (next == null || !isFocusInsideRecyclerView(this, next)) {
+                    if (direction == View.FOCUS_RIGHT && ::quickJumpRail.isInitialized && quickJumpRail.visibility == View.VISIBLE) {
+                        findContainingViewHolder(focused)?.bindingAdapterPosition
+                            ?.takeIf { it != RecyclerView.NO_POSITION }
+                            ?.let { lastListAdapterPos = it }
+                        lastFocusedInActiveList = false
+                        updateQuickJumpRail()
+                        return btnJumpTop
+                    }
                     return focused
                 }
             }
