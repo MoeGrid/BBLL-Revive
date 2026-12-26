@@ -22,7 +22,7 @@ class AppController : Application() {
                     single { BiliExtApi(get()) }
                     single { AppPreferences(get()) }
                     single { AppState() }
-                    single { CastManager(get()) }
+                    single { CastManager(get(), get()) }
                 }
             )
         }

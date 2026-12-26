@@ -45,11 +45,7 @@ class MeFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
         val tabLayout = view.findViewById<TabLayout>(R.id.tabLayout)
         viewPager = view.findViewById(R.id.viewPager)
 
-        val avatarUrl = when {
-            appState.avatar.startsWith("//") -> "https:${appState.avatar}"
-            appState.avatar.startsWith("http://") -> appState.avatar.replaceFirst("http://", "https://")
-            else -> appState.avatar
-        }
+        val avatarUrl = tv.bbll.revive.util.ImageUrlUtils.normalizeHttps(appState.avatar)
         if (avatarUrl.isNotEmpty()) {
             Glide.with(this)
                 .load(avatarUrl)

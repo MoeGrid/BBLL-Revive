@@ -1,5 +1,7 @@
 package tv.bbll.revive.ui.dialog
 
+import tv.bbll.revive.util.FormatUtils
+
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
@@ -996,8 +998,8 @@ class UserProfileDialog(
                     vipBadgeView.visibility = View.VISIBLE
                 }
                 val parts = mutableListOf<String>()
-                if (card.following >= 0L) parts.add("关注 ${VideoGridAdapter.formatCount(card.following)}")
-                if (card.follower >= 0L) parts.add("粉丝 ${VideoGridAdapter.formatCount(card.follower)}")
+                if (card.following >= 0L) parts.add("关注 ${FormatUtils.formatCount(card.following)}")
+                if (card.follower >= 0L) parts.add("粉丝 ${FormatUtils.formatCount(card.follower)}")
                 subMetaView.text = parts.joinToString("  ·  ").ifEmpty { "UID $targetMid" }
                 bindUserSign(card.sign)
             }
@@ -1060,8 +1062,8 @@ class UserProfileDialog(
                         coverUrl = v.cover,
                         upName = v.author.ifEmpty { displayName },
                         pubTimeText = tv.bbll.revive.util.FormatUtils.formatRelativeTime(v.createdSec),
-                        playCountText = VideoGridAdapter.formatCount(v.playCount),
-                        danmakuText = VideoGridAdapter.formatCount(v.danmakuCount),
+                        playCountText = FormatUtils.formatCount(v.playCount),
+                        danmakuText = FormatUtils.formatCount(v.danmakuCount),
                         durationText = v.durationText,
                         bvid = v.bvid,
                         aid = v.aid,
@@ -1240,8 +1242,8 @@ class UserProfileDialog(
                     title = v.title,
                     coverUrl = v.cover,
                     upName = displayName,
-                    playCountText = VideoGridAdapter.formatCount(v.viewCount),
-                    durationText = VideoGridAdapter.formatDuration(v.durationSec),
+                    playCountText = FormatUtils.formatCount(v.viewCount),
+                    durationText = FormatUtils.formatDuration(v.durationSec),
                     bvid = v.bvid,
                     aid = v.aid,
                     cid = 0L

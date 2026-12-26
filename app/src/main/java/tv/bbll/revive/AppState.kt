@@ -29,6 +29,32 @@ class AppState {
         defaultFavoriteId = PrefUtil.getLong(app, "defaultFavoriteId", 0L)
     }
 
+    fun saveUser(
+        mid: Long,
+        nickname: String,
+        avatar: String,
+        level: Int,
+        vipLabel: String,
+        isVip: Boolean = this.isVip,
+        coinMoney: Float = this.coinMoney
+    ) {
+        this.isLogin = mid > 0L
+        this.userMid = mid
+        this.nickname = nickname
+        this.avatar = avatar
+        this.userLevel = level
+        this.userVip = vipLabel
+        this.isVip = isVip
+        this.coinMoney = coinMoney
+        val app = AppController.instance
+        PrefUtil.putLong(app, "user_mid", mid)
+        PrefUtil.putString(app, "nickname", nickname)
+        PrefUtil.putString(app, "avatar", avatar)
+        PrefUtil.putInt(app, "user_level", level)
+        PrefUtil.putString(app, "user_vip", vipLabel)
+        PrefUtil.putFloat(app, "coinMoney", coinMoney)
+    }
+
     fun clearUser() {
         avatar = ""
         nickname = ""

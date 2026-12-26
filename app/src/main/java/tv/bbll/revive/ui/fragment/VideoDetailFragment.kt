@@ -1,5 +1,7 @@
 package tv.bbll.revive.ui.fragment
 
+import tv.bbll.revive.util.FormatUtils
+
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -330,12 +332,12 @@ class VideoDetailFragment : Fragment() {
 
         val statParts = mutableListOf<String>()
         v.stat?.let { st ->
-            if (st.view > 0) statParts.add("${VideoGridAdapter.formatCount(st.view.toLong())} 播放")
-            if (st.danmaku > 0) statParts.add("${VideoGridAdapter.formatCount(st.danmaku.toLong())} 弹幕")
-            if (st.like > 0) statParts.add("${VideoGridAdapter.formatCount(st.like.toLong())} 点赞")
+            if (st.view > 0) statParts.add("${FormatUtils.formatCount(st.view.toLong())} 播放")
+            if (st.danmaku > 0) statParts.add("${FormatUtils.formatCount(st.danmaku.toLong())} 弹幕")
+            if (st.like > 0) statParts.add("${FormatUtils.formatCount(st.like.toLong())} 点赞")
         }
-        if (v.duration > 0) statParts.add("时长 ${VideoGridAdapter.formatDuration(v.duration.toLong())}")
-        val relTime = VideoGridAdapter.formatRelativeTime(if (v.pubdate > 0L) v.pubdate else v.pub_time)
+        if (v.duration > 0) statParts.add("时长 ${FormatUtils.formatDuration(v.duration.toLong())}")
+        val relTime = FormatUtils.formatRelativeTime(if (v.pubdate > 0L) v.pubdate else v.pub_time)
         if (relTime.isNotEmpty()) statParts.add(relTime)
         statsView.text = statParts.joinToString("  ·  ").ifEmpty { "UP: $upName" }
 

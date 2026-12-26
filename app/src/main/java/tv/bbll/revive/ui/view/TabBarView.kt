@@ -69,12 +69,7 @@ class TabBarView @JvmOverloads constructor(
     }
 
     fun updateAvatar(url: String?) {
-        val normalized = when {
-            url.isNullOrEmpty() -> ""
-            url.startsWith("//") -> "https:$url"
-            url.startsWith("http://") -> url.replaceFirst("http://", "https://")
-            else -> url
-        }
+        val normalized = tv.bbll.revive.util.ImageUrlUtils.normalizeHttps(url)
         if (normalized.isNotEmpty()) {
             Glide.with(context)
                 .load(normalized)

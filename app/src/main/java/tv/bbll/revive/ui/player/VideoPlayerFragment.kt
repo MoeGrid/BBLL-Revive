@@ -1,5 +1,7 @@
 package tv.bbll.revive.ui.player
 
+import tv.bbll.revive.util.FormatUtils
+
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -776,7 +778,7 @@ class VideoPlayerFragment : Fragment() {
         }
 
         val parts = mutableListOf<String>()
-        if (currentViewCount > 0L) parts.add("${VideoGridAdapter.formatCount(currentViewCount)}次观看")
+        if (currentViewCount > 0L) parts.add("${FormatUtils.formatCount(currentViewCount)}次观看")
         if (currentPubDate > 0L) {
             val fmt = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(currentPubDate * 1000L))
             parts.add("发布于: $fmt")
@@ -1050,7 +1052,7 @@ class VideoPlayerFragment : Fragment() {
             danmakuController?.seekTo(resumeMs)
             Toast.makeText(
                 requireContext(),
-                "已从上次观看位置 ${VideoGridAdapter.formatDuration(resumeMs / 1000L)} 继续播放",
+                "已从上次观看位置 ${FormatUtils.formatDuration(resumeMs / 1000L)} 继续播放",
                 Toast.LENGTH_SHORT
             ).show()
         }

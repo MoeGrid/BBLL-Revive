@@ -3,6 +3,12 @@ package tv.bbll.revive.network
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import tv.bbll.revive.R
 import tv.bbll.revive.util.LanNetworkUtils
 import org.json.JSONArray
@@ -29,7 +35,7 @@ class LanSearchServer(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var serverSocket: ServerSocket? = null
-    private var acceptThread: Thread? = null
+    private var serverScope: CoroutineScope? = null
     @Volatile
     private var running = false
 
@@ -50,18 +56,17 @@ class LanSearchServer(
         serverSocket = sock
         actualPort = sock.localPort
         running = true
-        acceptThread = Thread {
-            while (running) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        serverScope = scope
+        scope.launch {
+            while (running && isActive) {
                 try {
                     val client = sock.accept()
-                    Thread { handleClient(client) }.start()
+                    launch { handleClient(client) }
                 } catch (_: Exception) {
                     if (!running) break
                 }
             }
-        }.apply {
-            isDaemon = true
-            start()
         }
         return buildUrl()
     }
@@ -70,7 +75,8 @@ class LanSearchServer(
         running = false
         runCatching { serverSocket?.close() }
         serverSocket = null
-        acceptThread = null
+        serverScope?.cancel()
+        serverScope = null
     }
 
     fun buildUrl(): String {

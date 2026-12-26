@@ -11,7 +11,6 @@ import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import tv.bbll.revive.R
-import tv.bbll.revive.util.FormatUtils
 import tv.bbll.revive.util.ImageUrlUtils
 import tv.bbll.revive.util.ThemePalette
 
@@ -129,11 +128,4 @@ class VideoGridAdapter(
         val duration: AppCompatTextView = itemView.findViewById(R.id.text_duration)
     }
 
-    companion object {
-        fun formatCount(n: Long): String = FormatUtils.formatCount(n)
-
-        fun formatDuration(sec: Long): String = FormatUtils.formatDuration(sec)
-
-        fun formatRelativeTime(epochSec: Long): String = FormatUtils.formatRelativeTime(epochSec)
-    }
 }

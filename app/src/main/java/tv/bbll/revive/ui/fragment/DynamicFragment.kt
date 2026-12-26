@@ -1,5 +1,7 @@
 package tv.bbll.revive.ui.fragment
 
+import tv.bbll.revive.util.FormatUtils
+
 import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
@@ -288,8 +290,8 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
                             coverUrl = v.cover,
                             upName = v.author,
                             pubTimeText = tv.bbll.revive.util.FormatUtils.formatRelativeTime(v.createdSec),
-                            playCountText = VideoGridAdapter.formatCount(v.playCount),
-                            danmakuText = VideoGridAdapter.formatCount(v.danmakuCount),
+                            playCountText = FormatUtils.formatCount(v.playCount),
+                            danmakuText = FormatUtils.formatCount(v.danmakuCount),
                             durationText = v.durationText,
                             bvid = v.bvid,
                             aid = v.aid,
@@ -400,12 +402,7 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
                 holder.avatar.setColorFilter(Color.WHITE)
             } else {
                 holder.avatar.clearColorFilter()
-                val url = when {
-                    entry.avatarUrl.isNullOrEmpty() -> ""
-                    entry.avatarUrl.startsWith("//") -> "https:${entry.avatarUrl}"
-                    entry.avatarUrl.startsWith("http://") -> entry.avatarUrl.replaceFirst("http://", "https://")
-                    else -> entry.avatarUrl
-                }
+                val url = tv.bbll.revive.util.ImageUrlUtils.normalizeHttps(entry.avatarUrl)
                 if (url.isNotEmpty()) {
                     Glide.with(holder.avatar.context)
                         .load(url)

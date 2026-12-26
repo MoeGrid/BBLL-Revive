@@ -159,6 +159,22 @@ class AppPreferences(private val context: Context) {
         get() = PrefUtil.getBoolean(context, KEY_DM_ALLOW_COLOR, false)
         set(value) = PrefUtil.putBoolean(context, KEY_DM_ALLOW_COLOR, value)
 
+    var searchHistoryJson: String
+        get() = PrefUtil.getString(context, KEY_SEARCH_HISTORY, "[]")
+        set(value) = PrefUtil.putString(context, KEY_SEARCH_HISTORY, value)
+
+    var castEnabled: Boolean
+        get() = PrefUtil.getBoolean(context, KEY_CAST_ENABLED, true)
+        set(value) = PrefUtil.putBoolean(context, KEY_CAST_ENABLED, value)
+
+    var castDeviceName: String
+        get() = PrefUtil.getString(context, KEY_CAST_NAME, "")
+        set(value) = PrefUtil.putString(context, KEY_CAST_NAME, value)
+
+    var castDeviceUuid: String
+        get() = PrefUtil.getString(context, KEY_CAST_UUID, "")
+        set(value) = PrefUtil.putString(context, KEY_CAST_UUID, value)
+
     fun enforceCacheLimit(cacheDir: File?) {
         val limitBytes = parseCacheLimitBytes(cacheLimit)
         if (limitBytes <= 0L || cacheDir == null || !cacheDir.exists()) return
@@ -220,6 +236,10 @@ class AppPreferences(private val context: Context) {
         const val KEY_DM_ALLOW_BOTTOM = "dmAllowBottom"
         const val KEY_DM_BLOCK_LEVEL = "dmBlockLevel"
         const val KEY_DM_ALLOW_COLOR = "dmAllowColor"
+        const val KEY_SEARCH_HISTORY = "search_history_v1"
+        const val KEY_CAST_ENABLED = "biliCastEnabled"
+        const val KEY_CAST_NAME = "biliCastDeviceName"
+        const val KEY_CAST_UUID = "biliCastDeviceUuid"
 
         fun parseCacheLimitBytes(label: String): Long = when (label.trim().uppercase()) {
             "10M" -> 10L * 1024L * 1024L

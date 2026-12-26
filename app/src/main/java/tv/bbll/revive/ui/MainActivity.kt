@@ -43,7 +43,6 @@ import tv.bbll.revive.ui.fragment.VideoDetailFragment
 import tv.bbll.revive.ui.player.VideoPlayerFragment
 import tv.bbll.revive.ui.view.TabBarView
 import tv.bbll.revive.update.AppUpdater
-import tv.bbll.revive.util.PrefUtil
 import org.koin.android.ext.android.inject
 import java.lang.ref.WeakReference
 
@@ -426,17 +425,13 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
 
     private fun applyAccountSnapshot(target: AccountManager.SavedAccount) {
         networkManager.restoreCookieSnapshot(target.cookies)
-        appState.isLogin = true
-        appState.userMid = target.mid
-        appState.nickname = target.nickname
-        appState.avatar = target.avatar
-        appState.userLevel = target.level
-        appState.userVip = target.vipLabel
-        PrefUtil.putLong(this, "user_mid", target.mid)
-        PrefUtil.putString(this, "nickname", target.nickname)
-        PrefUtil.putString(this, "avatar", target.avatar)
-        PrefUtil.putInt(this, "user_level", target.level)
-        PrefUtil.putString(this, "user_vip", target.vipLabel)
+        appState.saveUser(
+            mid = target.mid,
+            nickname = target.nickname,
+            avatar = target.avatar,
+            level = target.level,
+            vipLabel = target.vipLabel
+        )
         tabBarView.updateAvatar(target.avatar)
     }
 
@@ -480,22 +475,18 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
                     networkManager.setWbiInfo(info.wbi_img)
                 }
                 if (info != null && info.mid > 0L) {
-                    appState.isLogin = true
-                    appState.userMid = info.mid
-                    appState.nickname = info.uname.orEmpty()
-                    appState.avatar = info.face.orEmpty()
-                    appState.userLevel = info.level_info?.current_level ?: 0
-                    appState.coinMoney = info.money
-                    appState.isVip = info.vipStatus == 1
-                    appState.userVip = info.vip_label?.text.orEmpty()
-                        .ifEmpty { if (appState.isVip) "大会员" else "普通会员" }
-
-                    PrefUtil.putLong(this@MainActivity, "user_mid", appState.userMid)
-                    PrefUtil.putString(this@MainActivity, "nickname", appState.nickname)
-                    PrefUtil.putString(this@MainActivity, "avatar", appState.avatar)
-                    PrefUtil.putInt(this@MainActivity, "user_level", appState.userLevel)
-                    PrefUtil.putFloat(this@MainActivity, "coinMoney", appState.coinMoney)
-                    PrefUtil.putString(this@MainActivity, "user_vip", appState.userVip)
+                    val isVip = info.vipStatus == 1
+                    val vipLabel = info.vip_label?.text.orEmpty()
+                        .ifEmpty { if (isVip) "大会员" else "普通会员" }
+                    appState.saveUser(
+                        mid = info.mid,
+                        nickname = info.uname.orEmpty(),
+                        avatar = info.face.orEmpty(),
+                        level = info.level_info?.current_level ?: 0,
+                        vipLabel = vipLabel,
+                        isVip = isVip,
+                        coinMoney = info.money
+                    )
                     saveCurrentAccountSnapshot()
                 } else if (response?.code == -101) {
                     appState.clearUser()

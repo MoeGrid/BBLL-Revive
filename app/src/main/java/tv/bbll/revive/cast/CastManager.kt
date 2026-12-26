@@ -4,8 +4,8 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import tv.bbll.revive.data.prefs.AppPreferences
 import tv.bbll.revive.util.LanNetworkUtils
-import tv.bbll.revive.util.PrefUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -13,12 +13,15 @@ import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.UUID
 
-class CastManager(private val context: Context) {
+class CastManager(
+    private val context: Context,
+    private val appPrefs: AppPreferences
+) {
 
     companion object {
-        const val PREF_CAST_ENABLED = "biliCastEnabled"
-        const val PREF_CAST_NAME = "biliCastDeviceName"
-        const val PREF_CAST_UUID = "biliCastDeviceUuid"
+        const val PREF_CAST_ENABLED = AppPreferences.KEY_CAST_ENABLED
+        const val PREF_CAST_NAME = AppPreferences.KEY_CAST_NAME
+        const val PREF_CAST_UUID = AppPreferences.KEY_CAST_UUID
         private const val DEFAULT_PORT = 38589
     }
 
@@ -51,20 +54,20 @@ class CastManager(private val context: Context) {
         }
     }
 
-    fun isEnabled(): Boolean = PrefUtil.getBoolean(context, PREF_CAST_ENABLED, true)
+    fun isEnabled(): Boolean = appPrefs.castEnabled
 
     fun setEnabled(enabled: Boolean) {
-        PrefUtil.putBoolean(context, PREF_CAST_ENABLED, enabled)
+        appPrefs.castEnabled = enabled
         if (enabled) start() else stop()
     }
 
     fun getDeviceName(): String {
-        val saved = PrefUtil.getString(context, PREF_CAST_NAME, "").trim()
+        val saved = appPrefs.castDeviceName.trim()
         return saved.ifEmpty { "BBLL Revive" }
     }
 
     fun setDeviceName(name: String) {
-        PrefUtil.putString(context, PREF_CAST_NAME, name.trim())
+        appPrefs.castDeviceName = name.trim()
         CastDebugLog.deviceName = getDeviceName()
         if (running) {
             restart()
@@ -72,10 +75,10 @@ class CastManager(private val context: Context) {
     }
 
     fun getDeviceUuid(): String {
-        var uuid = PrefUtil.getString(context, PREF_CAST_UUID, "").trim()
+        var uuid = appPrefs.castDeviceUuid.trim()
         if (uuid.isEmpty()) {
             uuid = UUID.randomUUID().toString()
-            PrefUtil.putString(context, PREF_CAST_UUID, uuid)
+            appPrefs.castDeviceUuid = uuid
         }
         return uuid
     }

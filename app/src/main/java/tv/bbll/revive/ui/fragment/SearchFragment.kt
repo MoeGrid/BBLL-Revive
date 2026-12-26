@@ -1,5 +1,7 @@
 package tv.bbll.revive.ui.fragment
 
+import tv.bbll.revive.util.FormatUtils
+
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -41,7 +43,7 @@ import tv.bbll.revive.ui.MainActivity
 import tv.bbll.revive.ui.adapter.MediaCardItem
 import tv.bbll.revive.ui.adapter.VideoGridAdapter
 import tv.bbll.revive.ui.view.keyboard.KeyboardView
-import tv.bbll.revive.util.PrefUtil
+import tv.bbll.revive.data.prefs.AppPreferences
 import org.json.JSONArray
 import org.koin.android.ext.android.inject
 
@@ -49,6 +51,7 @@ class SearchFragment : Fragment() {
 
     private val networkManager: NetworkManager by inject()
     private val extApi: BiliExtApi by inject()
+    private val appPrefs: AppPreferences by inject()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var suggestJob: Job? = null
 
@@ -360,7 +363,7 @@ class SearchFragment : Fragment() {
 
     private fun loadHistoryFromPrefs() {
         searchHistory.clear()
-        val raw = PrefUtil.getString(requireContext(), KEY_SEARCH_HISTORY, "[]")
+        val raw = appPrefs.searchHistoryJson
         runCatching {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
@@ -373,7 +376,7 @@ class SearchFragment : Fragment() {
     private fun saveHistoryToPrefs() {
         val arr = JSONArray()
         searchHistory.take(20).forEach { arr.put(it) }
-        PrefUtil.putString(requireContext(), KEY_SEARCH_HISTORY, arr.toString())
+        appPrefs.searchHistoryJson = arr.toString()
     }
 
     private fun addHistoryItem(keyword: String) {
@@ -515,9 +518,9 @@ class SearchFragment : Fragment() {
                             title = cleanTitle,
                             coverUrl = cover,
                             upName = ownerText,
-                            pubTimeText = if (currentSearchType == SearchType.Video) VideoGridAdapter.formatRelativeTime(s.pubdate) else "",
-                            playCountText = if (currentSearchType == SearchType.Video) VideoGridAdapter.formatCount(s.play) else "",
-                            danmakuText = if (currentSearchType == SearchType.Video) VideoGridAdapter.formatCount(s.video_review) else "",
+                            pubTimeText = if (currentSearchType == SearchType.Video) FormatUtils.formatRelativeTime(s.pubdate) else "",
+                            playCountText = if (currentSearchType == SearchType.Video) FormatUtils.formatCount(s.play) else "",
+                            danmakuText = if (currentSearchType == SearchType.Video) FormatUtils.formatCount(s.video_review) else "",
                             durationText = if (currentSearchType == SearchType.Video) s.duration.orEmpty() else s.index_show.orEmpty(),
                             bvid = if (currentSearchType == SearchType.User) s.mid.orEmpty() else s.bvid.orEmpty(),
                             aid = if (s.aid > 0L) s.aid else s.id,

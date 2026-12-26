@@ -1,5 +1,7 @@
 package tv.bbll.revive.ui.player
 
+import tv.bbll.revive.util.FormatUtils
+
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -114,7 +116,7 @@ class SeekHudOverlay(private val rootContainer: ViewGroup) {
         chevrons.forEach { it.text = arrowChar }
         val sign = if (totalDeltaSec >= 0) "+" else ""
         deltaView?.text = "${sign}${totalDeltaSec} 秒"
-        timeView?.text = "${VideoGridAdapter.formatDuration(targetMs / 1000L)} / ${VideoGridAdapter.formatDuration(durationMs / 1000L)}"
+        timeView?.text = "${FormatUtils.formatDuration(targetMs / 1000L)} / ${FormatUtils.formatDuration(durationMs / 1000L)}"
 
         hud.animate().cancel()
         if (hud.visibility != View.VISIBLE) {
