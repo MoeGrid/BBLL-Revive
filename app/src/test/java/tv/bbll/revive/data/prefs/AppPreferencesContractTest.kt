@@ -17,6 +17,7 @@ class AppPreferencesContractTest {
     fun preferenceKeys_matchUpgradeCompatibilityContract() {
         assertEquals("cacheLimit", AppPreferences.KEY_CACHE_LIMIT)
         assertEquals("startPage", AppPreferences.KEY_START_PAGE)
+        assertEquals("upListSortOrder", AppPreferences.KEY_UP_LIST_SORT_ORDER)
         assertEquals("imageQualityLevel", AppPreferences.KEY_IMAGE_QUALITY)
         assertEquals("appTheme", AppPreferences.KEY_APP_THEME)
         assertEquals("fullScreenMode", AppPreferences.KEY_FULL_SCREEN)
@@ -63,6 +64,20 @@ class AppPreferencesContractTest {
         assertEquals(1, AppPreferences.CONTINUATION_RECOMMENDED)
         assertEquals(2, AppPreferences.CONTINUATION_PLAYLIST_NEXT)
         assertEquals(3, AppPreferences.CONTINUATION_EPISODE_AND_PV)
+    }
+
+    @Test
+    fun upListSortConstantsAndLabels_matchContract() {
+        assertEquals(0, AppPreferences.UP_LIST_SORT_UPDATE_TIME)
+        assertEquals(1, AppPreferences.UP_LIST_SORT_DEFAULT)
+        assertEquals(2, AppPreferences.UP_LIST_SORT_FOLLOW_TIME)
+        assertEquals(3, AppPreferences.UP_LIST_SORT_NAME)
+
+        assertEquals("按更新时间", AppPreferences.upListSortLabel(AppPreferences.UP_LIST_SORT_UPDATE_TIME))
+        assertEquals("常看优先", AppPreferences.upListSortLabel(AppPreferences.UP_LIST_SORT_DEFAULT))
+        assertEquals("按关注时间", AppPreferences.upListSortLabel(AppPreferences.UP_LIST_SORT_FOLLOW_TIME))
+        assertEquals("按UP主名字", AppPreferences.upListSortLabel(AppPreferences.UP_LIST_SORT_NAME))
+        assertEquals("按更新时间", AppPreferences.upListSortLabel(999))
     }
 
     @Test

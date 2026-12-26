@@ -64,6 +64,20 @@ class BiliExtApi(private val networkManager: NetworkManager) {
         val entries: List<FollowerEntry> = emptyList()
     )
 
+    data class RecentDynamicUpEntry(
+        val mid: Long,
+        val uname: String,
+        val face: String,
+        val latestPubTime: Long
+    )
+
+    data class DynamicVideoFeedUpsResult(
+        val ok: Boolean,
+        val hasMore: Boolean = false,
+        val offset: Long = 0L,
+        val entries: List<RecentDynamicUpEntry> = emptyList()
+    )
+
     data class UserCardInfo(
         val mid: Long,
         val name: String = "",
@@ -473,6 +487,38 @@ class BiliExtApi(private val networkManager: NetworkManager) {
     }
 
     /**
+     * Fetches a page of chronological video dynamic uploads via
+     * `x/polymer/web-dynamic/desktop/v1/feed/video` to determine each UP's latest upload time.
+     */
+    suspend fun fetchDynamicVideoFeedUps(
+        page: Int = 1,
+        offset: Long? = null
+    ): DynamicVideoFeedUpsResult = withContext(Dispatchers.IO) {
+        try {
+            val safePage = page.coerceAtLeast(1)
+            val urlBuilder = "https://api.bilibili.com/x/polymer/web-dynamic/desktop/v1/feed/video".toHttpUrl().newBuilder()
+                .addQueryParameter("page", safePage.toString())
+            if (offset != null && offset > 0L) {
+                urlBuilder.addQueryParameter("offset", offset.toString())
+            }
+            val req = Request.Builder()
+                .url(urlBuilder.build())
+                .header("Referer", "https://t.bilibili.com/")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext DynamicVideoFeedUpsResult(ok = false)
+                }
+                parseDynamicVideoFeedUpsResponse(resp.body?.string().orEmpty())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            DynamicVideoFeedUpsResult(ok = false)
+        }
+    }
+
+    /**
      * Fetches a user's current Bilibili level (`0..6`) via `x/web-interface/card`.
      * Returns `-1` if unavailable.
      */
@@ -741,5 +787,8 @@ class BiliExtApi(private val networkManager: NetworkManager) {
 
         internal fun parseUserVideosResponse(body: String, page: Int, pageSize: Int): UserVideosPageResult =
             BiliExtParsers.parseUserVideosResponse(body, page, pageSize)
+
+        internal fun parseDynamicVideoFeedUpsResponse(body: String): DynamicVideoFeedUpsResult =
+            BiliExtParsers.parseDynamicVideoFeedUpsResponse(body)
     }
 }

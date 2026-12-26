@@ -3,6 +3,7 @@ package tv.bbll.revive.network
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import tv.bbll.revive.network.GsonExt.optArr
+import tv.bbll.revive.network.GsonExt.optBool
 import tv.bbll.revive.network.GsonExt.optDouble
 import tv.bbll.revive.network.GsonExt.optInt
 import tv.bbll.revive.network.GsonExt.optLong
@@ -670,6 +671,43 @@ internal object BiliExtParsers {
             BiliExtApi.UserVideosPageResult(ok = true, total = total, hasMore = hasMore, entries = entries)
         } catch (e: Exception) {
             BiliExtApi.UserVideosPageResult(ok = false, errorMessage = "投稿列表解析失败: ${e.message ?: "格式异常"}")
+        }
+    }
+
+    internal fun parseDynamicVideoFeedUpsResponse(body: String): BiliExtApi.DynamicVideoFeedUpsResult {
+        if (body.isBlank()) return BiliExtApi.DynamicVideoFeedUpsResult(ok = false)
+        return try {
+            val root = JsonParser.parseString(body).asJsonObject
+            if (root.optInt("code", -1) != 0) {
+                return BiliExtApi.DynamicVideoFeedUpsResult(ok = false)
+            }
+            val data = root.optObj("data") ?: return BiliExtApi.DynamicVideoFeedUpsResult(ok = false)
+            val hasMore = data.optBool("has_more", false)
+            val offset = data.optLong("offset", 0L)
+            val items = data.optArr("items")
+            val entries = buildList {
+                if (items != null) {
+                    for (el in items) {
+                        val item = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                        val owner = item.optObj("owner") ?: continue
+                        val mid = owner.optLong("mid", 0L)
+                        val uname = owner.optStr("name").trim()
+                        if (mid <= 0L || uname.isEmpty()) continue
+                        val face = ImageUrlUtils.normalizeHttps(owner.optStr("face"))
+                        val pubDate = item.optLong("pubdate", 0L)
+                        val pubTime = if (pubDate > 0L) pubDate else item.optLong("pub_time", 0L)
+                        add(BiliExtApi.RecentDynamicUpEntry(mid, uname, face, pubTime))
+                    }
+                }
+            }
+            BiliExtApi.DynamicVideoFeedUpsResult(
+                ok = true,
+                hasMore = hasMore,
+                offset = offset,
+                entries = entries
+            )
+        } catch (_: Exception) {
+            BiliExtApi.DynamicVideoFeedUpsResult(ok = false)
         }
     }
 }

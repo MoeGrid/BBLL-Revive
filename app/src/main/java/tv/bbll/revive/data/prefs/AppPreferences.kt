@@ -18,6 +18,16 @@ class AppPreferences(private val context: Context) {
         get() = PrefUtil.getString(context, KEY_START_PAGE, "推荐")
         set(value) = PrefUtil.putString(context, KEY_START_PAGE, value)
 
+    /**
+     * 0 = 按更新时间（最新在最前，默认）
+     * 1 = 常看优先（原默认：动态常看列表 + 关注列表）
+     * 2 = 按关注时间（最近关注在最前）
+     * 3 = 按UP主名字（按名称/拼音升序）
+     */
+    var upListSortOrder: Int
+        get() = PrefUtil.getInt(context, KEY_UP_LIST_SORT_ORDER, UP_LIST_SORT_UPDATE_TIME)
+        set(value) = PrefUtil.putInt(context, KEY_UP_LIST_SORT_ORDER, value)
+
     var imageQualityLevel: Int
         get() = PrefUtil.getInt(context, KEY_IMAGE_QUALITY, 1)
         set(value) = PrefUtil.putInt(context, KEY_IMAGE_QUALITY, value)
@@ -198,6 +208,11 @@ class AppPreferences(private val context: Context) {
     companion object {
         const val KEY_CACHE_LIMIT = "cacheLimit"
         const val KEY_START_PAGE = "startPage"
+        const val KEY_UP_LIST_SORT_ORDER = "upListSortOrder"
+        const val UP_LIST_SORT_UPDATE_TIME = 0
+        const val UP_LIST_SORT_DEFAULT = 1
+        const val UP_LIST_SORT_FOLLOW_TIME = 2
+        const val UP_LIST_SORT_NAME = 3
         const val KEY_IMAGE_QUALITY = "imageQualityLevel"
         const val KEY_APP_THEME = "appTheme"
         const val KEY_FULL_SCREEN = "fullScreenMode"
@@ -248,6 +263,13 @@ class AppPreferences(private val context: Context) {
             "100M" -> 100L * 1024L * 1024L
             "500M" -> 500L * 1024L * 1024L
             else -> 0L
+        }
+
+        fun upListSortLabel(order: Int): String = when (order) {
+            UP_LIST_SORT_DEFAULT -> "常看优先"
+            UP_LIST_SORT_FOLLOW_TIME -> "按关注时间"
+            UP_LIST_SORT_NAME -> "按UP主名字"
+            else -> "按更新时间"
         }
 
         fun qualityLabel(qn: Int): String = when (qn) {

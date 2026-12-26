@@ -21,6 +21,7 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.request.RequestOptions
 import kotlinx.coroutines.launch
 import tv.bbll.revive.R
+import tv.bbll.revive.data.prefs.AppPreferences
 import tv.bbll.revive.model.video.VideoModel
 import tv.bbll.revive.network.BiliExtApi
 import tv.bbll.revive.network.NetResultCallback
@@ -33,6 +34,7 @@ import tv.bbll.revive.ui.MainActivity
 import tv.bbll.revive.ui.adapter.MediaCardItem
 import tv.bbll.revive.ui.adapter.MediaCardMapper
 import tv.bbll.revive.ui.adapter.VideoGridAdapter
+import tv.bbll.revive.util.UpListSorter
 import org.koin.android.ext.android.inject
 
 class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
@@ -40,9 +42,10 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
     private val networkManager: NetworkManager by inject()
     private val biliExtApi: BiliExtApi by inject()
     private val appState: tv.bbll.revive.AppState by inject()
+    private val appPrefs: AppPreferences by inject()
 
     data class UpEntry(
-        val uid: String?, // null means "全部动态"
+        val uid: String?, // null means "全部投稿"
         val name: String,
         val avatarUrl: String?
     )
@@ -132,9 +135,9 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
             }
         })
 
-        // Initial entry: "全部动态"
+        // Initial entry: "全部投稿"
         pendingFocusFollowingList = arguments?.getBoolean(ARG_FOCUS_FOLLOWING_LIST, false) == true
-        upAdapter.submitList(listOf(UpEntry(null, "全部动态", null)))
+        upAdapter.submitList(listOf(UpEntry(null, ALL_UPLOADS_LABEL, null)), selectedUid)
         if (pendingFocusFollowingList) {
             focusLeftItem(0)
         }
@@ -168,10 +171,19 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
         followingLoading = false
         followingHasMore = appState.userMid > 0L
 
+        when (appPrefs.upListSortOrder) {
+            AppPreferences.UP_LIST_SORT_DEFAULT -> loadUpsDefault(gen)
+            AppPreferences.UP_LIST_SORT_FOLLOW_TIME -> loadUpsByFollowTime(gen)
+            AppPreferences.UP_LIST_SORT_NAME -> loadUpsByName(gen)
+            else -> loadUpsByUpdateTime(gen)
+        }
+    }
+
+    private fun loadUpsDefault(gen: Int) {
         networkManager.getFollowing(object : NetResultCallback<BaseResponse<FollowingResponse>> {
             override fun onResponse(response: BaseResponse<FollowingResponse>?) {
                 if (!isAdded || gen != followingLoadGeneration) return
-                val list = mutableListOf(UpEntry(null, "全部动态", null))
+                val list = mutableListOf(UpEntry(null, ALL_UPLOADS_LABEL, null))
                 response?.data?.items.orEmpty().forEach { wrapper ->
                     val info = wrapper.user_profile?.info ?: return@forEach
                     val uid = info.uid
@@ -180,7 +192,7 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
                         list.add(UpEntry(uid, name, info.face))
                     }
                 }
-                upAdapter.submitList(list)
+                upAdapter.submitList(list, selectedUid)
                 if (pendingFocusFollowingList && list.size > 1) {
                     pendingFocusFollowingList = false
                     focusLeftItem(1)
@@ -193,6 +205,121 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
                 loadNextFollowingPage(gen)
             }
         })
+    }
+
+    private fun loadUpsByFollowTime(gen: Int) {
+        upAdapter.submitList(listOf(UpEntry(null, ALL_UPLOADS_LABEL, null)), selectedUid)
+        loadNextFollowingPage(gen)
+    }
+
+    private fun loadUpsByUpdateTime(gen: Int) {
+        followingLoading = true
+        upAdapter.submitList(listOf(UpEntry(null, ALL_UPLOADS_LABEL, null)), selectedUid)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val recentRaw = mutableListOf<UpListSorter.SortableUp>()
+            var feedPage = 1
+            var feedOffset: Long? = null
+            var feedHasMore = true
+
+            while (feedHasMore && feedPage <= MAX_UPDATE_FEED_PAGES) {
+                val res = biliExtApi.fetchDynamicVideoFeedUps(page = feedPage, offset = feedOffset)
+                if (!isAdded || gen != followingLoadGeneration) {
+                    followingLoading = false
+                    return@launch
+                }
+                if (!res.ok) break
+                for (entry in res.entries) {
+                    recentRaw.add(
+                        UpListSorter.SortableUp(
+                            uid = entry.mid.toString(),
+                            name = entry.uname,
+                            avatarUrl = entry.face,
+                            latestUpdateSec = entry.latestPubTime
+                        )
+                    )
+                }
+                val sorted = UpListSorter.mergeAndSortByUpdateTime(recentRaw)
+                loadedUpUids.clear()
+                val list = mutableListOf(UpEntry(null, ALL_UPLOADS_LABEL, null))
+                for (up in sorted) {
+                    if (loadedUpUids.add(up.uid)) {
+                        list.add(UpEntry(up.uid, up.name, up.avatarUrl))
+                    }
+                }
+                upAdapter.submitList(list, selectedUid)
+                if (pendingFocusFollowingList && list.size > 1) {
+                    pendingFocusFollowingList = false
+                    focusLeftItem(1)
+                }
+                feedHasMore = res.hasMore && res.offset > 0L
+                feedOffset = res.offset
+                feedPage++
+            }
+
+            if (!isAdded || gen != followingLoadGeneration) {
+                followingLoading = false
+                return@launch
+            }
+            followingLoading = false
+            loadNextFollowingPage(gen)
+        }
+    }
+
+    private fun loadUpsByName(gen: Int) {
+        followingHasMore = false
+        upAdapter.submitList(listOf(UpEntry(null, ALL_UPLOADS_LABEL, null)), selectedUid)
+        val myMid = appState.userMid
+        if (myMid <= 0L) {
+            if (pendingFocusFollowingList) {
+                pendingFocusFollowingList = false
+                focusLeftItem(0)
+            }
+            return
+        }
+        followingLoading = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            val allFollowings = mutableListOf<UpListSorter.SortableUp>()
+            var page = 1
+            var more = true
+            while (more && page <= MAX_NAME_SORT_PAGES) {
+                val res = biliExtApi.fetchFollowings(vmid = myMid, page = page, pageSize = 50)
+                if (!isAdded || gen != followingLoadGeneration) {
+                    followingLoading = false
+                    return@launch
+                }
+                if (!res.ok) break
+                for (entry in res.entries) {
+                    allFollowings.add(
+                        UpListSorter.SortableUp(
+                            uid = entry.mid.toString(),
+                            name = entry.uname,
+                            avatarUrl = entry.face,
+                            followTimeSec = entry.mtime
+                        )
+                    )
+                }
+                more = res.hasMore
+                page++
+            }
+            if (!isAdded || gen != followingLoadGeneration) {
+                followingLoading = false
+                return@launch
+            }
+            followingLoading = false
+            val sorted = UpListSorter.sortByName(allFollowings)
+            loadedUpUids.clear()
+            val list = mutableListOf(UpEntry(null, ALL_UPLOADS_LABEL, null))
+            for (up in sorted) {
+                if (loadedUpUids.add(up.uid)) {
+                    list.add(UpEntry(up.uid, up.name, up.avatarUrl))
+                }
+            }
+            upAdapter.submitList(list, selectedUid)
+            if (pendingFocusFollowingList) {
+                pendingFocusFollowingList = false
+                focusLeftItem(if (list.size > 1) 1 else 0)
+            }
+        }
     }
 
     private fun loadNextFollowingPage(gen: Int = followingLoadGeneration) {
@@ -364,9 +491,14 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
         private val items = mutableListOf<UpEntry>()
         private var selectedPos = 0
 
-        fun submitList(newItems: List<UpEntry>) {
+        fun submitList(newItems: List<UpEntry>, keepSelectedUid: String? = null) {
             items.clear()
             items.addAll(newItems)
+            selectedPos = if (keepSelectedUid == null) {
+                0
+            } else {
+                items.indexOfFirst { it.uid == keepSelectedUid }.takeIf { it >= 0 } ?: 0
+            }
             notifyDataSetChanged()
         }
 
@@ -473,6 +605,9 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
 
     companion object {
         private const val ARG_FOCUS_FOLLOWING_LIST = "focus_following_list"
+        private const val ALL_UPLOADS_LABEL = "全部投稿"
+        private const val MAX_UPDATE_FEED_PAGES = 5
+        private const val MAX_NAME_SORT_PAGES = 20
 
         fun newInstance(focusFollowingList: Boolean = false): DynamicFragment =
             DynamicFragment().apply {

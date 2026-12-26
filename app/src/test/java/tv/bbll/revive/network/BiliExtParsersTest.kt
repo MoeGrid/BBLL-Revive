@@ -118,4 +118,47 @@ class BiliExtParsersTest {
         )
         assertEquals(listOf("原神", "崩铁"), sug)
     }
+
+    @Test
+    fun parseDynamicVideoFeedUpsResponse_extractsOwnersAndPubTimes() {
+        val json = """
+            {
+              "code": 0,
+              "data": {
+                "has_more": true,
+                "offset": 987654321,
+                "items": [
+                  {
+                    "pubdate": 1700000200,
+                    "owner": { "mid": 1001, "name": "UP甲", "face": "http://i0.hdslb.com/a.jpg" }
+                  },
+                  {
+                    "pub_time": 1700000100,
+                    "owner": { "mid": "1002", "name": "  UP乙 ", "face": "//i0.hdslb.com/b.jpg" }
+                  },
+                  {
+                    "pubdate": 1700000050,
+                    "owner": { "mid": 0, "name": "无效" }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val res = BiliExtApi.parseDynamicVideoFeedUpsResponse(json)
+        assertTrue(res.ok)
+        assertTrue(res.hasMore)
+        assertEquals(987654321L, res.offset)
+        assertEquals(2, res.entries.size)
+        assertEquals(1001L, res.entries[0].mid)
+        assertEquals("UP甲", res.entries[0].uname)
+        assertEquals("https://i0.hdslb.com/a.jpg", res.entries[0].face)
+        assertEquals(1700000200L, res.entries[0].latestPubTime)
+        assertEquals(1002L, res.entries[1].mid)
+        assertEquals("UP乙", res.entries[1].uname)
+        assertEquals("https://i0.hdslb.com/b.jpg", res.entries[1].face)
+        assertEquals(1700000100L, res.entries[1].latestPubTime)
+
+        assertFalse(BiliExtApi.parseDynamicVideoFeedUpsResponse("""{"code":-101}""").ok)
+        assertFalse(BiliExtApi.parseDynamicVideoFeedUpsResponse("").ok)
+    }
 }

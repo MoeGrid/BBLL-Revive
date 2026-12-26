@@ -223,6 +223,14 @@ class SettingsFragment : Fragment() {
                         refreshRow(pos)
                     }
                 },
+                SettingRow("UP主列表排序", AppPreferences.upListSortLabel(appPrefs.upListSortOrder)) { pos ->
+                    val opts = listOf("按更新时间", "常看优先", "按关注时间", "按UP主名字")
+                    val cur = appPrefs.upListSortOrder.coerceIn(0, opts.lastIndex)
+                    showOptionDialog("UP主列表排序", opts, cur) { idx ->
+                        appPrefs.upListSortOrder = idx
+                        refreshRow(pos)
+                    }
+                },
                 SettingRow("图片质量", imageQualityLabel(appPrefs.imageQualityLevel)) { pos ->
                     val opts = listOf("低尺寸", "中尺寸", "原图")
                     showOptionDialog("图片质量", opts, appPrefs.imageQualityLevel) { idx ->
