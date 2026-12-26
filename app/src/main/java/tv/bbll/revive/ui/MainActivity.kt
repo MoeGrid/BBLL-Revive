@@ -39,7 +39,6 @@ import tv.bbll.revive.ui.fragment.MeFragment
 import tv.bbll.revive.ui.fragment.SearchFragment
 import tv.bbll.revive.ui.fragment.SettingsFragment
 import tv.bbll.revive.ui.fragment.SignInFragment
-import tv.bbll.revive.ui.fragment.UpSpaceFragment
 import tv.bbll.revive.ui.fragment.VideoDetailFragment
 import tv.bbll.revive.ui.player.VideoPlayerFragment
 import tv.bbll.revive.ui.view.TabBarView
@@ -536,11 +535,51 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
     }
 
     fun openUpSpace(mid: String, name: String, face: String = "") {
-        // Close player or detail overlays if currently open
-        if (supportFragmentManager.backStackEntryCount > 0) {
-            supportFragmentManager.popBackStack(null, androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
-        }
-        showMainFragment(UpSpaceFragment.newInstance(mid, name, face))
+        val midLong = mid.toLongOrNull() ?: 0L
+        if (midLong <= 0L) return
+        val isSelfProfile = appState.isLogin && appState.userMid == midLong
+        UserProfileDialog(
+            context = this,
+            networkManager = networkManager,
+            biliExtApi = biliExtApi,
+            appState = appState,
+            targetMid = midLong,
+            initialName = name,
+            initialFace = face,
+            isSelf = isSelfProfile,
+            onSelectVideo = { item ->
+                if (item.isLive) {
+                    openLivePlayer(item.roomId, item.title, item.upName, item.bvid)
+                } else {
+                    openVideoPlayer(item.bvid, item.aid, item.cid, item.title, item.upName, bypassDetail = true)
+                }
+            },
+            onOpenFollowing = if (isSelfProfile) {
+                {
+                    activeTab = TabBarView.Tab.DYNAMIC
+                    tabBarView.selectTab(TabBarView.Tab.DYNAMIC)
+                    showMainFragment(DynamicFragment())
+                }
+            } else null,
+            onOpenFollowers = if (isSelfProfile) {
+                { showFollowersDialog() }
+            } else null,
+            onSwitchAccount = if (isSelfProfile) {
+                { showAccountSwitchDialog() }
+            } else null,
+            onSignedOut = if (isSelfProfile) {
+                {
+                    val removedMid = appState.userMid
+                    if (removedMid > 0L) {
+                        accountManager.removeAccount(removedMid)
+                    }
+                    appState.clearUser()
+                    tabBarView.updateAvatar("")
+                    showMainFragment(HomeFragment())
+                    tabBarView.selectTab(TabBarView.Tab.HOME)
+                }
+            } else null
+        ).show()
     }
 
     fun openSearch(query: String) {
