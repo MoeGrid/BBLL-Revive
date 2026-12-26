@@ -63,4 +63,41 @@ object ThemePalette {
             else -> view.setBackgroundResource(R.mipmap.background_image)
         }
     }
+
+    // Shared semantic surface / text tokens for programmatic TV dialogs & cards
+    val surfacePanelColor: Int get() = Color.parseColor("#F51E212B")
+    val surfaceCardColor: Int get() = Color.parseColor("#1FFFFFFF")
+    val surfaceCardFocusedColor: Int get() = Color.parseColor("#33FFFFFF")
+    val surfaceSubBoxColor: Int get() = Color.parseColor("#55000000")
+    val textBodyColor: Int get() = Color.parseColor("#F2FFFFFF")
+    val textSecondaryColor: Int get() = Color.parseColor("#CCFFFFFF")
+    val textMutedColor: Int get() = Color.parseColor("#99FFFFFF")
+
+    /** Creates a rounded [android.graphics.drawable.GradientDrawable] with optional stroke. */
+    fun roundedDrawable(
+        fillColor: Int,
+        cornerRadiusPx: Float,
+        strokeWidthPx: Int = 0,
+        strokeColor: Int = Color.TRANSPARENT
+    ): android.graphics.drawable.GradientDrawable = android.graphics.drawable.GradientDrawable().apply {
+        setColor(fillColor)
+        cornerRadius = cornerRadiusPx
+        if (strokeWidthPx > 0 && strokeColor != Color.TRANSPARENT) {
+            setStroke(strokeWidthPx, strokeColor)
+        }
+    }
+
+    /** Binds a pair of normal/focused backgrounds to [view], keeping initial state in sync. */
+    fun bindFocusBackground(
+        view: View,
+        normal: android.graphics.drawable.Drawable,
+        focused: android.graphics.drawable.Drawable,
+        onFocusChanged: ((Boolean) -> Unit)? = null
+    ) {
+        view.background = if (view.hasFocus()) focused else normal
+        view.setOnFocusChangeListener { v, hasFocus ->
+            v.background = if (hasFocus) focused else normal
+            onFocusChanged?.invoke(hasFocus)
+        }
+    }
 }

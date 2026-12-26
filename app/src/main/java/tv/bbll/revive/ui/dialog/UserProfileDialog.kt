@@ -1261,7 +1261,13 @@ class UserProfileDialog(
 
     private fun openDynamicComments(entry: BiliExtApi.SpaceDynamicEntry) {
         if (entry.commentId > 0L) {
-            DynamicCommentsDialog(context, biliExtApi, entry.commentId, entry.commentType).show()
+            DynamicCommentsDialog(
+                context = context,
+                biliExtApi = biliExtApi,
+                oid = entry.commentId,
+                replyType = entry.commentType,
+                userAgent = networkManager.currentUA
+            ).show()
             return
         }
         val dynVideo = entry.video ?: entry.origVideo

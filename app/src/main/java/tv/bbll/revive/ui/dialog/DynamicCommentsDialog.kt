@@ -8,32 +8,25 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.Window
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.bumptech.glide.Glide
-import com.bumptech.glide.request.RequestOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import tv.bbll.revive.R
 import tv.bbll.revive.network.BiliExtApi
 import tv.bbll.revive.network.BiliExtApi.CommentEntry
-import tv.bbll.revive.util.FormatUtils
-import tv.bbll.revive.util.ImageUrlUtils
+import tv.bbll.revive.ui.adapter.CommentListAdapter
 import tv.bbll.revive.util.ThemePalette
 
 /**
@@ -44,7 +37,8 @@ class DynamicCommentsDialog(
     context: Context,
     private val biliExtApi: BiliExtApi,
     private val oid: Long,
-    private val replyType: Int
+    private val replyType: Int,
+    private val userAgent: String = ""
 ) : Dialog(context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -65,7 +59,7 @@ class DynamicCommentsDialog(
     private lateinit var prevBtn: TextView
     private lateinit var pageInfoTv: TextView
     private lateinit var nextBtn: TextView
-    private lateinit var adapter: CommentAdapter
+    private lateinit var adapter: CommentListAdapter
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -158,16 +152,20 @@ class DynamicCommentsDialog(
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
-        adapter = CommentAdapter(
+        adapter = CommentListAdapter(
             dp = dp,
             focusColor = focusColor,
             accentColor = accentColor,
+            userAgentProvider = { userAgent },
             onOpenThread = { entry ->
                 if (activeThreadRoot == null && entry.subReplyCount > 0 && entry.rpid > 0L) {
                     activeThreadRoot = entry
                     threadPage = 1
                     loadThreadComments(entry)
                 }
+            },
+            onViewImages = { pictures, startIdx ->
+                TvImageViewer.show(context, scope, pictures, startIdx, userAgent)
             },
             onToggleLike = { entry, pos -> toggleLike(entry, pos) }
         )
@@ -367,195 +365,5 @@ class DynamicCommentsDialog(
                 Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
             }
         }
-    }
-
-    private class CommentAdapter(
-        private val dp: Float,
-        private val focusColor: Int,
-        private val accentColor: Int,
-        private val onOpenThread: (CommentEntry) -> Unit,
-        private val onToggleLike: (CommentEntry, Int) -> Unit
-    ) : RecyclerView.Adapter<CommentAdapter.VH>() {
-
-        private val items = mutableListOf<CommentEntry>()
-        private var isThreadMode = false
-
-        fun submit(newItems: List<CommentEntry>, isThread: Boolean) {
-            isThreadMode = isThread
-            items.clear()
-            items.addAll(newItems)
-            notifyDataSetChanged()
-        }
-
-        class VH(
-            val card: LinearLayout,
-            val avatar: ImageView,
-            val author: TextView,
-            val level: TextView,
-            val time: TextView,
-            val body: TextView,
-            val subBox: LinearLayout,
-            val footer: TextView,
-            val normalBg: GradientDrawable,
-            val focusedBg: GradientDrawable
-        ) : RecyclerView.ViewHolder(card)
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-            val ctx = parent.context
-            val normalBg = GradientDrawable().apply {
-                setColor(Color.parseColor("#1FFFFFFF"))
-                cornerRadius = 10f * dp
-            }
-            val focusedBg = GradientDrawable().apply {
-                setColor(Color.parseColor("#33FFFFFF"))
-                cornerRadius = 10f * dp
-                setStroke((2f * dp).toInt(), focusColor)
-            }
-            val card = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                isFocusable = true
-                isClickable = true
-                isLongClickable = true
-                background = normalBg
-                setPadding((14f * dp).toInt(), (10f * dp).toInt(), (14f * dp).toInt(), (10f * dp).toInt())
-                layoutParams = RecyclerView.LayoutParams(
-                    RecyclerView.LayoutParams.MATCH_PARENT,
-                    RecyclerView.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = (8f * dp).toInt() }
-            }
-            val header = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val avatarSz = (30f * dp).toInt()
-            val avatar = ImageView(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(avatarSz, avatarSz).apply {
-                    marginEnd = (10f * dp).toInt()
-                }
-            }
-            val author = TextView(ctx).apply {
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val level = TextView(ctx).apply {
-                textSize = 10f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#CCFB7299"))
-                    cornerRadius = 4f * dp
-                }
-                setPadding((5f * dp).toInt(), (1f * dp).toInt(), (5f * dp).toInt(), (1f * dp).toInt())
-            }
-            val time = TextView(ctx).apply {
-                textSize = 11f
-                setTextColor(Color.parseColor("#99FFFFFF"))
-                setPadding((8f * dp).toInt(), 0, 0, 0)
-            }
-            header.addView(avatar)
-            header.addView(author)
-            header.addView(level)
-            header.addView(time)
-
-            val body = TextView(ctx).apply {
-                textSize = 14f
-                setTextColor(Color.parseColor("#F2FFFFFF"))
-                setPadding(0, (6f * dp).toInt(), 0, (4f * dp).toInt())
-            }
-            val subBox = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#44000000"))
-                    cornerRadius = 6f * dp
-                }
-                val p = (8f * dp).toInt()
-                setPadding(p, p, p, p)
-                visibility = View.GONE
-            }
-            val footer = TextView(ctx).apply {
-                textSize = 12f
-                setPadding(0, (4f * dp).toInt(), 0, 0)
-            }
-            card.addView(header)
-            card.addView(body)
-            card.addView(subBox)
-            card.addView(footer)
-            return VH(card, avatar, author, level, time, body, subBox, footer, normalBg, focusedBg)
-        }
-
-        override fun onBindViewHolder(holder: VH, position: Int) {
-            val entry = items[position]
-            holder.author.text = entry.author
-            if (entry.level > 0) {
-                holder.level.text = "LV${entry.level}"
-                holder.level.visibility = View.VISIBLE
-            } else {
-                holder.level.visibility = View.GONE
-            }
-            holder.time.text = FormatUtils.formatCommentTime(entry.ctime)
-            holder.body.text = entry.message
-
-            val avatarUrl = ImageUrlUtils.normalizeHttps(entry.avatar)
-            if (avatarUrl.isNotEmpty()) {
-                Glide.with(holder.avatar.context)
-                    .load(avatarUrl)
-                    .apply(RequestOptions.circleCropTransform())
-                    .placeholder(R.mipmap.default_avatar)
-                    .error(R.mipmap.default_avatar)
-                    .into(holder.avatar)
-            } else {
-                holder.avatar.setImageResource(R.mipmap.default_avatar)
-            }
-
-            holder.subBox.removeAllViews()
-            if (!isThreadMode && entry.subReplies.isNotEmpty()) {
-                holder.subBox.visibility = View.VISIBLE
-                entry.subReplies.forEach { (sAuthor, sMsg) ->
-                    holder.subBox.addView(TextView(holder.subBox.context).apply {
-                        text = "$sAuthor: $sMsg"
-                        textSize = 12f
-                        setTextColor(Color.parseColor("#DDFFFFFF"))
-                        maxLines = 2
-                        ellipsize = TextUtils.TruncateAt.END
-                    })
-                }
-                if (entry.subReplyCount > 0) {
-                    holder.subBox.addView(TextView(holder.subBox.context).apply {
-                        text = "共${entry.subReplyCount}条回复 >"
-                        textSize = 12f
-                        setTextColor(accentColor)
-                        setPadding(0, (3f * dp).toInt(), 0, 0)
-                    })
-                }
-            } else {
-                holder.subBox.visibility = View.GONE
-            }
-
-            val likeText = if (entry.isLiked) "👍 ${entry.likes} (已赞)" else "👍 ${entry.likes}"
-            val threadHint = if (!isThreadMode && entry.subReplyCount > 0) " · 确定: 楼中楼" else ""
-            val longHint = if (entry.isLiked) "长按取消赞" else "长按点赞"
-            holder.footer.text = "$likeText$threadHint · $longHint"
-            holder.footer.setTextColor(if (entry.isLiked) accentColor else Color.parseColor("#AAFFFFFF"))
-
-            holder.card.background = if (holder.card.hasFocus()) holder.focusedBg else holder.normalBg
-            holder.card.setOnFocusChangeListener { v, hasFocus ->
-                v.background = if (hasFocus) holder.focusedBg else holder.normalBg
-            }
-            holder.card.setOnClickListener {
-                val pos = holder.bindingAdapterPosition
-                if (pos != RecyclerView.NO_POSITION) onOpenThread(items[pos])
-            }
-            holder.card.setOnLongClickListener {
-                val pos = holder.bindingAdapterPosition
-                if (pos != RecyclerView.NO_POSITION) onToggleLike(items[pos], pos)
-                true
-            }
-        }
-
-        override fun getItemCount(): Int = items.size
     }
 }
