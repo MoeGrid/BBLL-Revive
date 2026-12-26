@@ -51,6 +51,10 @@ class AppPreferencesContractTest {
         assertEquals("dmAllowBottom", AppPreferences.KEY_DM_ALLOW_BOTTOM)
         assertEquals("dmBlockLevel", AppPreferences.KEY_DM_BLOCK_LEVEL)
         assertEquals("dmAllowColor", AppPreferences.KEY_DM_ALLOW_COLOR)
+        assertEquals("search_history_v1", AppPreferences.KEY_SEARCH_HISTORY)
+        assertEquals("biliCastEnabled", AppPreferences.KEY_CAST_ENABLED)
+        assertEquals("biliCastDeviceName", AppPreferences.KEY_CAST_NAME)
+        assertEquals("biliCastDeviceUuid", AppPreferences.KEY_CAST_UUID)
     }
 
     @Test

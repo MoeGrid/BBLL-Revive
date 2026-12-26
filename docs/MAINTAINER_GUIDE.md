@@ -8,13 +8,14 @@
 | :--- | :--- |
 | App entry, tabs, theme, fullscreen, multi-account, startup update check | `ui/MainActivity.kt` |
 | Strongly-typed prefs SSOT (`"BLBL"` SP), cache LRU, quality/danmaku mappers | `data/prefs/AppPreferences.kt` |
-| Multi-account persistence (`"BBLL_ACCOUNTS"`) & switcher dialog | `data/account/AccountManager.kt`, `ui/dialog/AccountSwitchDialog.kt`, `ui/dialog/UserInfoDialog.kt` |
+| Multi-account persistence (`"BBLL_ACCOUNTS"`) & switcher dialog | `data/account/AccountManager.kt`, `ui/dialog/AccountSwitchDialog.kt`, `ui/dialog/UserProfileDialog.kt` |
+| Unified UP / self profile card (uploads, dynamics, collections) | `ui/dialog/UserProfileDialog.kt`, `ui/dialog/profile/ProfileDynamicAdapter.kt`, `ui/dialog/profile/ProfileCollectionAdapter.kt`, `ui/dialog/FollowersDialog.kt` |
 | Legacy Retrofit/OkHttp (frozen—do not add new endpoints here), WBI signing, cookie snapshot/restore | `network/NetworkManager.java`, `network/ApiService.java` |
-| Coroutine Bilibili APIs (all new HTTP endpoints go here) | `network/BiliExtApi.kt` |
+| Coroutine Bilibili APIs & pure-JVM Gson parsers (all new HTTP endpoints go here) | `network/BiliExtApi.kt`, `network/BiliExtParsers.kt`, `network/GsonExt.kt` |
 | Zero-dependency `seg.so` Protobuf danmaku decoder | `network/DanmakuSegDecoder.kt` |
 | Player lifecycle, ExoPlayer, D-pad keys, heartbeat, cast bridge | `ui/player/VideoPlayerFragment.kt` |
-| Player sub-controllers (edit these instead of growing the fragment) | `PlayerSettingsMenuController.kt`, `PlayerDanmakuController.kt`, `EpisodeTreeBuilder.kt`, `ContinuationPlanner.kt`, `StreamSelector.kt`, `SubtitleController.kt`, `HighEnergyBarController.kt`, `SkipClipController.kt`, `PlayerCommentsController.kt`, `SeekHudOverlay.kt` |
-| Shared TV dialogs, card mappers, and formatters | `ui/dialog/TvDialogs.kt`, `ui/adapter/MediaCardMapper.kt`, `util/FormatUtils.kt` |
+| Player sub-controllers (edit these instead of growing the fragment) | `PlayerMetadataController.kt`, `DescV2Parser.kt`, `PlayerSettingsMenuController.kt`, `PlayerDanmakuController.kt`, `EpisodeTreeBuilder.kt`, `ContinuationPlanner.kt`, `StreamSelector.kt`, `SubtitleController.kt`, `HighEnergyBarController.kt`, `SkipClipController.kt`, `PlayerCommentsController.kt`, `SeekHudOverlay.kt` |
+| Shared TV dialogs, image viewer, comments adapter, card mappers & formatters | `ui/dialog/TvDialogs.kt`, `ui/dialog/TvImageViewer.kt`, `ui/dialog/DynamicCommentsDialog.kt`, `ui/adapter/CommentListAdapter.kt`, `ui/adapter/MediaCardMapper.kt`, `util/FormatUtils.kt`, `util/ImageUrlUtils.kt` |
 | Settings sidebar & all preference rows | `ui/fragment/SettingsFragment.kt`, `res/layout/fragment_settings.xml` |
 | Optional video detail screen (`showVideoDetail`, shares dual-pane tree episode picker) | `ui/fragment/VideoDetailFragment.kt` |
 | In-app GitHub Release updater (API + HTML fallback) | `update/AppUpdater.kt` |
@@ -34,16 +35,16 @@ All paths above are relative to `app/src/main/java/tv/bbll/revive/` (except `res
 - **No raw threads / `HttpURLConnection`**: All new HTTP calls must go through `BiliExtApi` (coroutines + `networkManager.httpClient`). Freeze `NetworkManager.java` instead of growing it.
 - **No `protobuf-java`, `MultiDex`, or `jniLibs/libgdx.so`**: `minSdk = 21` supports native multi-dex; `seg.so` uses `DanmakuSegDecoder`; `libgdx.so` is bundled inside `com.kuaishou:akdanmaku:1.0.3`.
 - **Theme color contract** (`styles.xml` + `ThemePalette.kt`):
-  - **Focused (TV remote cursor)**: Always unified purple (`#CC9575CD` in XML `?colorControlHighlight`, `#FF9575CD` in `ThemePalette.focusHighlightColor`).
-  - **Active / Selected**: Always theme-matched via `ThemePalette.activeHighlightColor` / `ThemePalette.accentTextColor` (`#FB7299` in `Theme.Blbl.Pink`, `#383D4A` / `#E0E4EC` in `Theme.Blbl.Dark`).
-  - **Fullscreen overlays, spinners & placeholders**: Always route through `ThemePalette.applyPageBackground` / `spinnerTintColor` / `videoPlaceholderRes`.
+  - **Focused (TV remote cursor)**: Always unified high-saturation purple (`#DD7C4DFF` in XML `?colorControlHighlight`, `#FF7C4DFF` in `ThemePalette.focusHighlightColor`).
+  - **Active / Selected**: Always theme-matched via `ThemePalette.activeHighlightColor` / `ThemePalette.accentTextColor` (`#66D87A96` / `#FFFB7299` in `Theme.Blbl.Pink`, `#FF4A4A4A` / `#FFE6E6E6` in `Theme.Blbl.Gray`, `#FF383D4A` / `#FFE0E4EC` in `Theme.Blbl.Dark`).
+  - **Fullscreen overlays, spinners & placeholders**: Always route through `ThemePalette.applyPageBackground` / `spinnerTintColor` / `videoPlaceholderRes` / `roundedDrawable` / `bindFocusBackground`.
 - **Network security**: `res/xml/network_security_config.xml` defaults to `cleartextTrafficPermitted="false"`, whitelisting only `localhost`, `127.0.0.1`, `bilivideo.com`, `bilivideo.cn`, `hdslb.com`, `biliapi.net`.
 
 ## 3. Non-Obvious Gotchas (Save Trial-and-Error)
 
 - **TV dialogs**: Prefer `TvDialogs` (`showOptionList`, `showConfirm`, `showScrollableText`, `createPanel` + `showWithWidthRatio` + `attachDpadScroll`) instead of raw `Dialog` / `AlertDialog`. Raw `Dialog` ignores `container.layoutParams.width` unless `window?.setLayout(...)` is called **after** `dialog.show()`, and `ScrollView` needs `isScrollbarFadingEnabled = false` + `KEYCODE_DPAD_UP/DOWN` interception.
 - **Dynamic dimen lookup**: `HighEnergyProgressView.java` looks up `@dimen/px20` dynamically via `getResources().getIdentifier("px20", "dimen", ...)`. Never prune `px20` from `res/values/dimens.xml`.
-- **Offline Gradle cache**: Do not enable `buildFeatures.viewBinding = true` without first caching `androidx.databinding:viewbinding`—the local offline toolchain under `../tools/.gradle` does not include it.
+- **Offline Gradle cache**: Do not enable `buildFeatures.viewBinding = true` without first caching `androidx.databinding:viewbinding`—the local offline toolchain under `../tools/.gradle` does not include it. Also keep explicit `androidx.activity:activity-ktx:1.9.2` and `androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.5` in `app/build.gradle.kts` to pin transitive versions to the offline cache.
 - **R8 & Gson safety**: `proguard-rules.pro` only keeps `tv.bbll.revive.model.**` and `tv.bbll.revive.network.response.**`. For JSON persistence outside those packages (e.g. `AccountManager`, `CastPayloadParser`), use `com.google.gson.JsonParser` / `JsonObject` (reflection-free, R8-safe, pure-JVM unit-testable without Android `org.json` stubs).
 - **`Html.fromHtml()` eats newlines**: When parsing GitHub Release HTML in `AppUpdater`, decode entities directly without `Html.fromHtml()` so `\n` breaks survive. Avoid Unicode 11+ emoji (e.g., `🧱`) in release notes—older Android TV fonts miss them; stick to Unicode 6.0 (`✨`, `🎨`, `🔧`).
 - **Decompiled POJO quirks**:

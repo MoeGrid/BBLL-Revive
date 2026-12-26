@@ -1,0 +1,121 @@
+package tv.bbll.revive.network
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BiliExtParsersTest {
+
+    @Test
+    fun parseCommentsResponse_extractsPinnedTopPicturesAndSubReplies() {
+        val json = """
+            {
+              "code": 0,
+              "data": {
+                "page": { "count": 42 },
+                "upper": {
+                  "top": {
+                    "rpid": 1001,
+                    "ctime": 1700000000,
+                    "like": 99,
+                    "action": 1,
+                    "rcount": 5,
+                    "member": { "uname": "UP主", "avatar": "http://i0.hdslb.com/a.jpg", "level_info": { "current_level": 6 } },
+                    "content": {
+                      "message": "置顶公告",
+                      "pictures": [
+                        { "img_src": "https://i0.hdslb.com/p1.jpg" },
+                        { "img_src": "https://i0.hdslb.com/p2.jpg" }
+                      ]
+                    },
+                    "replies": [
+                      { "member": { "uname": "路人" }, "content": { "message": "前排" } }
+                    ]
+                  }
+                },
+                "replies": [
+                  {
+                    "rpid": 1002,
+                    "ctime": 1700000100,
+                    "like": 3,
+                    "action": 0,
+                    "rcount": 0,
+                    "member": { "uname": "观众", "avatar": "", "level_info": { "current_level": 4 } },
+                    "content": { "message": "好耶" }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val res = BiliExtApi.parseCommentsResponse(json, page = 1)
+        assertTrue(res.ok)
+        assertEquals(42, res.totalCount)
+        assertEquals(3, res.totalPages)
+        assertEquals(2, res.entries.size)
+
+        val top = res.entries[0]
+        assertTrue(top.isTop)
+        assertTrue(top.isLiked)
+        assertEquals(6, top.level)
+        assertEquals(2, top.pictures.size)
+        assertEquals(listOf("路人" to "前排"), top.subReplies)
+        assertEquals(5, top.subReplyCount)
+
+        val second = res.entries[1]
+        assertFalse(second.isTop)
+        assertEquals("观众", second.author)
+    }
+
+    @Test
+    fun parseSubtitleListUrl_prefersChineseAndNormalizesScheme() {
+        val json = """
+            {
+              "code": 0,
+              "data": {
+                "subtitle": {
+                  "subtitles": [
+                    { "lan": "en-US", "subtitle_url": "//aisubtitle.hdslb.com/en.json" },
+                    { "lan": "zh-CN", "subtitle_url": "//aisubtitle.hdslb.com/zh.json" }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        assertEquals("https://aisubtitle.hdslb.com/zh.json", BiliExtApi.parseSubtitleListUrl(json))
+    }
+
+    @Test
+    fun parseSubtitleCues_sortsAndFiltersInvalidEntries() {
+        val json = """
+            {
+              "body": [
+                { "from": 5.0, "to": 7.5, "content": "第二句" },
+                { "from": 2.0, "to": 2.0, "content": "无效零时长" },
+                { "from": 1.0, "to": 3.0, "content": "  第一句  " },
+                { "from": 8.0, "to": 9.0, "content": "   " }
+              ]
+            }
+        """.trimIndent()
+        val cues = BiliExtApi.parseSubtitleCues(json)
+        assertEquals(2, cues.size)
+        assertEquals(1000L, cues[0].fromMs)
+        assertEquals("第一句", cues[0].content)
+        assertEquals(5000L, cues[1].fromMs)
+        assertEquals("第二句", cues[1].content)
+    }
+
+    @Test
+    fun parseCsrfOpAndSuggestions_handlesSuccessAndError() {
+        assertTrue(BiliExtParsers.parseCsrfOpResponse("""{"code":0,"message":"0"}""").ok)
+        val fail = BiliExtParsers.parseCsrfOpResponse("""{"code":-101,"message":"账号未登录"}""")
+        assertFalse(fail.ok)
+        assertEquals("账号未登录", fail.message)
+
+        val sug = BiliExtParsers.parseSearchSuggestionsResponse(
+            """{"result":{"tag":[{"value":"原神"},{"value":"  "},{"value":"崩铁"}]}}"""
+        )
+        assertEquals(listOf("原神", "崩铁"), sug)
+    }
+}
