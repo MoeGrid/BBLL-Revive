@@ -49,6 +49,9 @@ public final class VideoModel implements Serializable {
     @SerializedName("stat")
     private VideoStatModel stat;
 
+    @SerializedName("staff")
+    private List<StaffModel> staff;
+
     @SerializedName("ugc_season")
     private UgcSeriesModel ugc_season;
 
@@ -163,6 +166,14 @@ public final class VideoModel implements Serializable {
 
     public final VideoStatModel getStat() {
         return this.stat;
+    }
+
+    public final List<StaffModel> getStaff() {
+        return this.staff;
+    }
+
+    public final void setStaff(List<StaffModel> list) {
+        this.staff = list;
     }
 
     public final String getTitle() {

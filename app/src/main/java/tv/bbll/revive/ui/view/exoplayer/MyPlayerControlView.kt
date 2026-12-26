@@ -42,6 +42,8 @@ class MyPlayerControlView @JvmOverloads constructor(
     val buttonStatFavorite: TextView
     val buttonStatShare: TextView
     val textOrigFilename: TextView
+    val scrollVideoStaff: HorizontalScrollView
+    val viewVideoStaff: LinearLayout
     val scrollVideoTags: HorizontalScrollView
     val viewVideoTags: LinearLayout
     val textVideoDesc: TextView
@@ -97,6 +99,8 @@ class MyPlayerControlView @JvmOverloads constructor(
     init {
         LayoutInflater.from(context).inflate(R.layout.my_player_control_view, this, true)
         textTitle = findViewById(R.id.text_title)
+        scrollVideoStaff = findViewById(R.id.scroll_video_staff)
+        viewVideoStaff = findViewById(R.id.view_video_staff)
         textUpName = findViewById(R.id.text_up_name)
         textSubTitle = findViewById(R.id.text_sub_title)
         viewStatsRow = findViewById(R.id.view_stats_row)
@@ -208,6 +212,12 @@ class MyPlayerControlView @JvmOverloads constructor(
 
     fun updateTopMetadataFocusChain() {
         val rows = mutableListOf<List<View>>()
+        if (scrollVideoStaff.visibility == View.VISIBLE) {
+            val staffViews = (0 until viewVideoStaff.childCount)
+                .map { viewVideoStaff.getChildAt(it) }
+                .filter { it.visibility == View.VISIBLE && it.isFocusable }
+            if (staffViews.isNotEmpty()) rows.add(staffViews)
+        }
         if (textUpName.visibility == View.VISIBLE && textUpName.isFocusable) {
             rows.add(listOf(textUpName))
         }
@@ -244,6 +254,8 @@ class MyPlayerControlView @JvmOverloads constructor(
 
     fun configureForLive(isLive: Boolean) {
         if (!isLive) return
+        scrollVideoStaff.visibility = View.GONE
+        viewVideoStaff.removeAllViews()
         viewStatsRow.visibility = View.GONE
         scrollVideoTags.visibility = View.GONE
         textVideoDesc.visibility = View.GONE
@@ -275,6 +287,9 @@ class MyPlayerControlView @JvmOverloads constructor(
         }
         if (textVideoDesc.visibility == View.VISIBLE && textVideoDesc.isFocusable) {
             return textVideoDesc
+        }
+        if (scrollVideoStaff.visibility == View.VISIBLE && viewVideoStaff.childCount > 0) {
+            return viewVideoStaff.getChildAt(0)
         }
         return null
     }

@@ -55,11 +55,13 @@ import tv.bbll.revive.network.response.BaseResponse
 import tv.bbll.revive.ui.MainActivity
 import tv.bbll.revive.ui.adapter.MediaCardMapper
 import tv.bbll.revive.ui.adapter.VideoGridAdapter
+import tv.bbll.revive.ui.dialog.TvDialogs
 import tv.bbll.revive.ui.dialog.UserProfileDialog
 import tv.bbll.revive.ui.dialog.VideoActionDialog
 import tv.bbll.revive.ui.view.exoplayer.MyPlayerView
 import tv.bbll.revive.util.ImageUrlUtils
 import tv.bbll.revive.util.ThemePalette
+import tv.bbll.revive.util.VideoStaffHelper
 import org.koin.android.ext.android.inject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -99,6 +101,7 @@ class VideoPlayerFragment : Fragment() {
     private var pendingResumeMs: Long = 0L
     private var currentUpMid: String = ""
     private var currentUpFace: String = ""
+    private var currentStaff: List<VideoStaffHelper.StaffEntry> = emptyList()
     private var currentViewCount: Long = 0L
     private var currentPubDate: Long = 0L
     private var currentWatchingTotal: String = ""
@@ -471,12 +474,7 @@ class VideoPlayerFragment : Fragment() {
             ).show()
         }
         ctrl.buttonUpInfo.setOnClickListener {
-            if (currentUpMid.isNotEmpty()) {
-                ctrl.hide()
-                openOwnerVideosDialog()
-            } else {
-                Toast.makeText(requireContext(), "正在获取 UP 主信息，请稍后再试", Toast.LENGTH_SHORT).show()
-            }
+            openUpInfoOrStaffPicker()
         }
         val quickSpeeds = floatArrayOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
         ctrl.updateSpeedButton(selectedSpeed)
@@ -698,6 +696,7 @@ class VideoPlayerFragment : Fragment() {
                             if (!owner.mid.isNullOrEmpty()) currentUpMid = owner.mid
                             if (!owner.face.isNullOrEmpty()) currentUpFace = owner.face
                         }
+                        currentStaff = VideoStaffHelper.resolveStaff(viewInfo)
                         currentViewCount = viewInfo.stat?.view ?: 0L
                         currentPubDate = viewInfo.pubdate
                         playerView.controller.textTitle.text = currentTitle
@@ -747,34 +746,110 @@ class VideoPlayerFragment : Fragment() {
         )
     }
 
+    private fun openUpInfoOrStaffPicker() {
+        val ctx = context ?: return
+        val ctrl = playerView.controller
+        if (!isLive && currentStaff.size > 1) {
+            ctrl.hide()
+            val labels = currentStaff.map { it.pickerLabel() }
+            TvDialogs.showOptionList(ctx, "选择合作 UP 主", labels, 0) { idx ->
+                val member = currentStaff.getOrNull(idx) ?: return@showOptionList
+                openOwnerVideosDialog(
+                    targetMid = member.mid,
+                    targetName = member.name,
+                    targetFace = member.face
+                )
+            }
+        } else if (currentUpMid.isNotEmpty()) {
+            ctrl.hide()
+            openOwnerVideosDialog()
+        } else {
+            Toast.makeText(ctx, "正在获取 UP 主信息，请稍后再试", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun updatePlayerSubtitle() {
         val ctrl = playerView.controller
         val ctx = context
-        if (currentUpName.isNotEmpty() && ctx != null) {
+        val hasMultiStaff = !isLive && currentStaff.size > 1 && ctx != null
+        if (hasMultiStaff && ctx != null) {
             val dp = resources.displayMetrics.density
-            val normalBg = ColorDrawable(Color.TRANSPARENT)
-            val focusBg = GradientDrawable().apply {
-                setColor(ThemePalette.focusHighlightColor(ctx))
-                cornerRadius = 8f * dp
-            }
-            ctrl.textUpName.text = currentUpName
-            ctrl.textUpName.background = if (ctrl.textUpName.hasFocus()) focusBg else normalBg
-            ctrl.textUpName.visibility = View.VISIBLE
-            ctrl.textUpName.setOnFocusChangeListener { v, hasFocus ->
-                v.background = if (hasFocus) focusBg else normalBg
-                if (hasFocus) ctrl.resetAutoHide()
-            }
-            ctrl.textUpName.setOnClickListener {
-                if (currentUpMid.isNotEmpty()) {
-                    ctrl.hide()
-                    openOwnerVideosDialog()
-                } else {
-                    Toast.makeText(ctx, "正在获取 UP 主信息，请稍后再试", Toast.LENGTH_SHORT).show()
-                }
-            }
-        } else {
+            val focusColor = ThemePalette.focusHighlightColor(ctx)
             ctrl.textUpName.visibility = View.GONE
             ctrl.textUpName.setOnClickListener(null)
+            ctrl.viewVideoStaff.removeAllViews()
+            currentStaff.forEachIndexed { idx, member ->
+                val normalBg = GradientDrawable().apply {
+                    setColor(Color.parseColor("#33FFFFFF"))
+                    cornerRadius = 12f * dp
+                }
+                val focusBg = GradientDrawable().apply {
+                    setColor(focusColor)
+                    cornerRadius = 12f * dp
+                }
+                val chip = TextView(ctx).apply {
+                    id = View.generateViewId()
+                    text = member.chipLabel()
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                    isClickable = true
+                    background = normalBg
+                    setPadding((12f * dp).toInt(), (4f * dp).toInt(), (12f * dp).toInt(), (4f * dp).toInt())
+                    setShadowLayer(1.4f, 1.2f, 1.0f, Color.BLACK)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        if (idx > 0) marginStart = (8f * dp).toInt()
+                    }
+                    setOnFocusChangeListener { v, hasFocus ->
+                        v.background = if (hasFocus) focusBg else normalBg
+                        if (hasFocus) ctrl.resetAutoHide()
+                    }
+                    setOnClickListener {
+                        ctrl.hide()
+                        openOwnerVideosDialog(
+                            targetMid = member.mid,
+                            targetName = member.name,
+                            targetFace = member.face
+                        )
+                    }
+                }
+                ctrl.viewVideoStaff.addView(chip)
+            }
+            ctrl.scrollVideoStaff.visibility = View.VISIBLE
+        } else {
+            ctrl.scrollVideoStaff.visibility = View.GONE
+            ctrl.viewVideoStaff.removeAllViews()
+            if (currentUpName.isNotEmpty() && ctx != null) {
+                val dp = resources.displayMetrics.density
+                val normalBg = ColorDrawable(Color.TRANSPARENT)
+                val focusBg = GradientDrawable().apply {
+                    setColor(ThemePalette.focusHighlightColor(ctx))
+                    cornerRadius = 8f * dp
+                }
+                ctrl.textUpName.text = currentUpName
+                ctrl.textUpName.background = if (ctrl.textUpName.hasFocus()) focusBg else normalBg
+                ctrl.textUpName.visibility = View.VISIBLE
+                ctrl.textUpName.setOnFocusChangeListener { v, hasFocus ->
+                    v.background = if (hasFocus) focusBg else normalBg
+                    if (hasFocus) ctrl.resetAutoHide()
+                }
+                ctrl.textUpName.setOnClickListener {
+                    if (currentUpMid.isNotEmpty()) {
+                        ctrl.hide()
+                        openOwnerVideosDialog()
+                    } else {
+                        Toast.makeText(ctx, "正在获取 UP 主信息，请稍后再试", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else {
+                ctrl.textUpName.visibility = View.GONE
+                ctrl.textUpName.setOnClickListener(null)
+            }
         }
 
         val parts = mutableListOf<String>()
@@ -785,7 +860,7 @@ class VideoPlayerFragment : Fragment() {
         }
         if (currentWatchingTotal.isNotEmpty()) parts.add("${currentWatchingTotal}人正在看")
         val suffix = parts.joinToString(" · ")
-        ctrl.textSubTitle.text = if (currentUpName.isNotEmpty() && suffix.isNotEmpty()) {
+        ctrl.textSubTitle.text = if (!hasMultiStaff && currentUpName.isNotEmpty() && suffix.isNotEmpty()) {
             " · $suffix"
         } else {
             suffix

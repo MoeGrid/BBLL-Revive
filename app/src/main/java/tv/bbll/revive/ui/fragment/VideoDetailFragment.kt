@@ -30,10 +30,12 @@ import tv.bbll.revive.network.response.BaseResponse
 import tv.bbll.revive.ui.MainActivity
 import tv.bbll.revive.ui.adapter.MediaCardMapper
 import tv.bbll.revive.ui.adapter.VideoGridAdapter
+import tv.bbll.revive.ui.dialog.TvDialogs
 import tv.bbll.revive.ui.dialog.VideoActionDialog
 import tv.bbll.revive.ui.player.EpisodeTreeBuilder
 import tv.bbll.revive.util.ImageUrlUtils
 import tv.bbll.revive.util.ThemePalette
+import tv.bbll.revive.util.VideoStaffHelper
 
 /**
  * Optional TV video detail page shown before entering [tv.bbll.revive.ui.player.VideoPlayerFragment]
@@ -51,12 +53,14 @@ class VideoDetailFragment : Fragment() {
     private var upName: String = ""
     private var upMid: String = ""
     private var upFace: String = ""
+    private var staffList: List<VideoStaffHelper.StaffEntry> = emptyList()
     private var resumeSec: Long = 0L
 
     private var videoDetail: VideoDetailModel? = null
 
     private lateinit var coverView: ImageView
     private lateinit var titleView: TextView
+    private lateinit var staffView: TextView
     private lateinit var statsView: TextView
     private lateinit var descView: TextView
     private lateinit var playButton: TextView
@@ -135,6 +139,16 @@ class VideoDetailFragment : Fragment() {
         }
         infoCol.addView(titleView)
 
+        staffView = TextView(ctx).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#E6FFFFFF"))
+            setPadding(0, (8f * dp).toInt(), 0, 0)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            visibility = View.GONE
+        }
+        infoCol.addView(staffView)
+
         statsView = TextView(ctx).apply {
             textSize = 14f
             setTextColor(Color.parseColor("#AABBCC"))
@@ -166,7 +180,13 @@ class VideoDetailFragment : Fragment() {
             launchDirectPlay(bvid, aid, cid, title, upName, resumeSec)
         }
         upButton = buildActionButton("UP 主", isPrimary = false, dp = dp) {
-            if (upMid.isNotEmpty()) {
+            if (staffList.size > 1) {
+                val labels = staffList.map { it.pickerLabel() }
+                TvDialogs.showOptionList(requireContext(), "选择合作 UP 主", labels, 0) { idx ->
+                    val member = staffList.getOrNull(idx) ?: return@showOptionList
+                    (activity as? MainActivity)?.openUpSpace(member.mid, member.name, member.face)
+                }
+            } else if (upMid.isNotEmpty()) {
                 (activity as? MainActivity)?.openUpSpace(upMid, upName, upFace)
             } else {
                 Toast.makeText(requireContext(), "正在获取 UP 主信息", Toast.LENGTH_SHORT).show()
@@ -320,7 +340,15 @@ class VideoDetailFragment : Fragment() {
             if (!owner.name.isNullOrEmpty()) upName = owner.name
             if (!owner.mid.isNullOrEmpty()) upMid = owner.mid
             if (!owner.face.isNullOrEmpty()) upFace = owner.face
+        }
+        staffList = VideoStaffHelper.resolveStaff(v)
+        if (staffList.size > 1) {
+            upButton.text = "合作 UP (${staffList.size}人)"
+            staffView.text = "合作 UP：${VideoStaffHelper.formatSummary(staffList)}"
+            staffView.visibility = View.VISIBLE
+        } else {
             upButton.text = "UP: ${upName.ifEmpty { "空间" }}"
+            staffView.visibility = View.GONE
         }
 
         val pic = ImageUrlUtils.videoThumb(requireContext(), v.pic).url
