@@ -120,6 +120,7 @@ class VideoPlayerFragment : Fragment() {
     private var currentCoinCount = 0L
     private var currentFavoriteCount = 0L
     private var currentShareCount = 0L
+    private var metadataGeneration = 0
     private var relatedAdapter: tv.bbll.revive.ui.adapter.VideoGridAdapter? = null
     private var relatedCards: List<tv.bbll.revive.ui.adapter.MediaCardItem> = emptyList()
     private var relatedLoaded: Boolean = false
@@ -828,6 +829,7 @@ class VideoPlayerFragment : Fragment() {
         val focusColor = ThemePalette.focusHighlightColor(ctx)
         val accentColor = ThemePalette.accentTextColor(ctx)
 
+        val reqGeneration = ++metadataGeneration
         currentLiked = false
         currentCoined = false
         currentCollected = false
@@ -993,6 +995,7 @@ class VideoPlayerFragment : Fragment() {
         if (appState.isLogin) {
             networkManager.hasLike(aidArg, bvidArg, object : NetResultCallback<BaseResponse<Int>> {
                 override fun onResponse(response: BaseResponse<Int>?) {
+                    if (!isAdded || reqGeneration != metadataGeneration) return
                     currentLiked = (response?.data ?: 0) == 1
                     refreshStatButtons()
                 }
@@ -1000,6 +1003,7 @@ class VideoPlayerFragment : Fragment() {
             })
             networkManager.hasGiveCoin(aidArg, bvidArg, object : NetResultCallback<BaseResponse<CheckGiveCoinModel>> {
                 override fun onResponse(response: BaseResponse<CheckGiveCoinModel>?) {
+                    if (!isAdded || reqGeneration != metadataGeneration) return
                     currentCoined = (response?.data?.multiply ?: 0) > 0
                     refreshStatButtons()
                 }

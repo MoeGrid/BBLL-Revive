@@ -1,6 +1,7 @@
 package tv.bbll.revive.network
 
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
@@ -176,7 +177,7 @@ class BiliExtApi(private val networkManager: NetworkManager) {
     suspend fun ensureBuvidCookies(): String = withContext(Dispatchers.IO) {
         val existing = networkManager.getCookieValue("buvid3")
         if (existing.isNotEmpty()) return@withContext existing
-        runCatching {
+        try {
             val req = Request.Builder()
                 .url("https://api.bilibili.com/x/frontend/finger/spi")
                 .build()
@@ -198,11 +199,15 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                 }
                 b3
             }
-        }.getOrDefault("")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ""
+        }
     }
 
     suspend fun fetchSearchSuggestions(term: String): List<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val url = "https://s.search.bilibili.com/main/suggest".toHttpUrl().newBuilder()
                 .addQueryParameter("term", term)
                 .addQueryParameter("main_ver", "v1")
@@ -223,11 +228,15 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                     }
                 }
             }
-        }.getOrDefault(emptyList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     suspend fun fetchLiveHistoryDanmaku(roomId: Long): List<LiveHistoryDm> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val req = Request.Builder()
                 .url("https://api.live.bilibili.com/xlive/web-room/v1/dM/gethistory?roomid=$roomId")
                 .header("Referer", "https://live.bilibili.com/$roomId")
@@ -251,7 +260,11 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                     }
                 }
             }
-        }.getOrDefault(emptyList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     suspend fun deleteHistory(kid: String): ApiOpResult = postCsrfForm(
@@ -340,6 +353,8 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                     entries = parsed
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             CommentPageResult(ok = false, errorMessage = "评论加载失败: ${e.message}")
         }
@@ -379,6 +394,8 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                     entries = parsed
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             CommentPageResult(ok = false, errorMessage = "楼中楼加载失败: ${e.message}")
         }
@@ -416,20 +433,12 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                 val bytes = resp.body?.bytes() ?: return@withContext SegDanmakuFetchResult(ok = true)
                 SegDanmakuFetchResult(ok = true, elems = DanmakuSegDecoder.decode(bytes))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             SegDanmakuFetchResult(ok = false)
         }
     }
-
-    /**
-     * Fetches a 6-minute segment of protobuf danmaku from `x/v2/dm/web/seg.so` (with WBI signing)
-     * and decodes it with the zero-dependency [DanmakuSegDecoder].
-     */
-    suspend fun fetchSegDanmaku(
-        cid: Long,
-        aid: Long,
-        segmentIndex: Int
-    ): List<DanmakuSegDecoder.SegDanmakuElem> = fetchSegDanmakuResult(cid, aid, segmentIndex).elems
 
     /**
      * Fetches Bilibili CC / AI subtitle cues for a video via `x/player/wbi/v2`.
@@ -440,7 +449,7 @@ class BiliExtApi(private val networkManager: NetworkManager) {
         cid: Long
     ): List<SubtitleCue> = withContext(Dispatchers.IO) {
         if (cid <= 0L) return@withContext emptyList()
-        runCatching {
+        try {
             val params = LinkedHashMap<String, String>()
             if (aid != null && aid > 0L) params["aid"] = aid.toString()
             if (!bvid.isNullOrEmpty()) params["bvid"] = bvid
@@ -487,7 +496,11 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                     }
                 }.sortedBy { it.fromMs }
             }
-        }.getOrDefault(emptyList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     /**
@@ -522,6 +535,8 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                 val body = resp.body?.string().orEmpty()
                 parseFollowersResponse(body, page.coerceAtLeast(1), pageSize.coerceIn(1, 50))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FollowersPageResult(ok = false, errorMessage = "粉丝列表加载失败: ${e.message ?: "网络异常"}")
         }
@@ -561,6 +576,8 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                 val body = resp.body?.string().orEmpty()
                 parseFollowersResponse(body, safePage, safeSize)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FollowersPageResult(ok = false, errorMessage = "关注列表加载失败: ${e.message ?: "网络异常"}")
         }
@@ -578,7 +595,7 @@ class BiliExtApi(private val networkManager: NetworkManager) {
      */
     suspend fun fetchUserCard(mid: Long): UserCardInfo? = withContext(Dispatchers.IO) {
         if (mid <= 0L) return@withContext null
-        runCatching {
+        try {
             val url = "https://api.bilibili.com/x/web-interface/card".toHttpUrl().newBuilder()
                 .addQueryParameter("mid", mid.toString())
                 .build()
@@ -590,7 +607,11 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                 if (!resp.isSuccessful) return@use null
                 parseUserCard(resp.body?.string().orEmpty(), mid)
             }
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**
@@ -635,6 +656,8 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                 }
                 parseUserVideosResponse(resp.body?.string().orEmpty(), safePage, safePs)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             UserVideosPageResult(ok = false, errorMessage = "投稿列表加载失败: ${e.message ?: "网络异常"}")
         }
@@ -672,6 +695,8 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                 }
                 parseSpaceDynamicsResponse(resp.body?.string().orEmpty())
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             SpaceDynamicPageResult(ok = false, errorMessage = "动态加载失败: ${e.message ?: "网络异常"}")
         }
@@ -708,6 +733,8 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                 }
                 parseSeasonsSeriesResponse(resp.body?.string().orEmpty(), page.coerceAtLeast(1), pageSize.coerceIn(1, 20))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             CollectionsPageResult(ok = false, errorMessage = "合集与系列加载失败: ${e.message ?: "网络异常"}")
         }
@@ -758,6 +785,8 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                 }
                 parseCollectionVideosResponse(resp.body?.string().orEmpty(), page.coerceAtLeast(1), pageSize.coerceIn(1, 30))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             CollectionVideosPageResult(ok = false, errorMessage = "合集视频加载失败: ${e.message ?: "网络异常"}")
         }
@@ -787,6 +816,8 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                         ApiOpResult(false, json.optString("message", "操作失败 ($code)"))
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ApiOpResult(false, "操作失败: ${e.message ?: "网络异常"}")
             }

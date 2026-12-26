@@ -73,7 +73,7 @@ public final class NetworkManager {
     private static final String API_VC = "https://api.vc.bilibili.com/";
     public static final String baseUrl = "https://api.bilibili.com/";
 
-    private String biliTicket = "";
+    private volatile String biliTicket = "";
     private final SetCookieCache cookieCache;
     private final PersistentCookieJar cookieJar;
     private final SharedPrefsCookiePersistor cookiePersistor;
@@ -82,18 +82,38 @@ public final class NetworkManager {
     private final OkHttpClient httpClient;
     private final ApiService netService;
     private final WbiGenerator wbiGenerator = new WbiGenerator();
-    private String wbiImageKey = "";
-    private String wbiSubKey = "";
+    private volatile String wbiImageKey = "";
+    private volatile String wbiSubKey = "";
+
+    private static boolean isBilibiliHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(Locale.ROOT);
+        return h.endsWith("bilibili.com")
+            || h.endsWith("hdslb.com")
+            || h.endsWith("bilivideo.com")
+            || h.endsWith("bilivideo.cn")
+            || h.endsWith("biliapi.net")
+            || h.endsWith("b23.tv");
+    }
 
     public final class HeaderInterceptor implements Interceptor {
         @Override
         public okhttp3.Response intercept(Chain chain) throws IOException {
-            Request req = chain.request().newBuilder()
-                .header("Origin", "https://www.bilibili.com")
-                .header("Referer", "https://www.bilibili.com")
-                .header("User-Agent", NetworkManager.this.currentUA)
-                .build();
-            return chain.proceed(req);
+            Request original = chain.request();
+            if (!isBilibiliHost(original.url().host())) {
+                return chain.proceed(original);
+            }
+            Request.Builder builder = original.newBuilder();
+            if (original.header("Origin") == null) {
+                builder.header("Origin", "https://www.bilibili.com");
+            }
+            if (original.header("Referer") == null) {
+                builder.header("Referer", "https://www.bilibili.com");
+            }
+            if (original.header("User-Agent") == null) {
+                builder.header("User-Agent", NetworkManager.this.currentUA);
+            }
+            return chain.proceed(builder.build());
         }
     }
 
@@ -170,6 +190,14 @@ public final class NetworkManager {
     }
 
     public final String getCookieValue(String name) {
+        okhttp3.HttpUrl biliUrl = okhttp3.HttpUrl.parse(API_BASE);
+        if (biliUrl != null) {
+            for (Cookie c : this.cookieJar.loadForRequest(biliUrl)) {
+                if (name.equals(c.name())) {
+                    return c.value();
+                }
+            }
+        }
         List<Cookie> cookies = this.cookiePersistor.loadAll();
         for (Cookie c : cookies) {
             if (name.equals(c.name())) {

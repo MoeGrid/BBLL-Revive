@@ -26,8 +26,6 @@ import com.bumptech.glide.load.DataSource
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.engine.GlideException
-import com.bumptech.glide.load.model.GlideUrl
-import com.bumptech.glide.load.model.LazyHeaders
 import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.RequestOptions
 import com.bumptech.glide.request.target.Target
@@ -74,22 +72,9 @@ object TvImageViewer {
         var imageLoadJob: Job? = null
         var tileAdapter: LongImageTileAdapter? = null
 
-        fun biliGlideUrl(rawUrl: String): Any = GlideUrl(
-            ImageUrlUtils.normalizeHttps(rawUrl),
-            LazyHeaders.Builder()
-                .addHeader("Referer", "https://www.bilibili.com")
-                .addHeader("User-Agent", userAgent)
-                .build()
-        )
+        fun biliGlideUrl(rawUrl: String): Any = ImageUrlUtils.biliGlideUrl(rawUrl, userAgent)
 
-        fun stripBiliResizeSuffix(rawUrl: String): String {
-            val norm = ImageUrlUtils.normalizeHttps(rawUrl)
-            return if (norm.contains("hdslb.com") && norm.contains("@")) {
-                norm.substringBefore("@")
-            } else {
-                norm
-            }
-        }
+        fun stripBiliResizeSuffix(rawUrl: String): String = ImageUrlUtils.stripBiliResizeSuffix(rawUrl)
 
         val iv = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER

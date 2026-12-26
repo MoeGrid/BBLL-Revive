@@ -1,6 +1,8 @@
 package tv.bbll.revive.util
 
 import android.content.Context
+import com.bumptech.glide.load.model.GlideUrl
+import com.bumptech.glide.load.model.LazyHeaders
 import tv.bbll.revive.data.prefs.AppPreferences
 
 object ImageUrlUtils {
@@ -15,6 +17,25 @@ object ImageUrlUtils {
             else -> raw
         }
     }
+
+    /** Strips Bilibili CDN `@...` resize/crop suffix to recover the original full-res URL. */
+    fun stripBiliResizeSuffix(rawUrl: String): String {
+        val norm = normalizeHttps(rawUrl)
+        return if (norm.contains("hdslb.com") && norm.contains("@")) {
+            norm.substringBefore("@")
+        } else {
+            norm
+        }
+    }
+
+    /** Wraps an image URL in a [GlideUrl] with Bilibili Referer & User-Agent headers. */
+    fun biliGlideUrl(rawUrl: String, userAgent: String): Any = GlideUrl(
+        normalizeHttps(rawUrl),
+        LazyHeaders.Builder()
+            .addHeader("Referer", "https://www.bilibili.com")
+            .addHeader("User-Agent", userAgent)
+            .build()
+    )
 
     /**
      * Resolves Bilibili WebP thumbnail sizing for 16:9 landscape video cards respecting imageQualityLevel.

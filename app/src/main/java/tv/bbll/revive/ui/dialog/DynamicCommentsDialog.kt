@@ -268,8 +268,26 @@ class DynamicCommentsDialog(
     }
 
     private fun updateSortStyles(activeColor: Int) {
-        hotBtn.setTextColor(if (sortMode == 2) Color.WHITE else Color.parseColor("#AAFFFFFF"))
-        newBtn.setTextColor(if (sortMode == 0) Color.WHITE else Color.parseColor("#AAFFFFFF"))
+        val dp = context.resources.displayMetrics.density
+        val focusColor = ThemePalette.focusHighlightColor(context)
+        val inactiveColor = Color.parseColor("#2AFFFFFF")
+        fun applyBtn(btn: TextView, selected: Boolean) {
+            val normalBg = GradientDrawable().apply {
+                setColor(if (selected) activeColor else inactiveColor)
+                cornerRadius = 8f * dp
+            }
+            val focusBg = GradientDrawable().apply {
+                setColor(focusColor)
+                cornerRadius = 8f * dp
+            }
+            btn.background = if (btn.hasFocus()) focusBg else normalBg
+            btn.setOnFocusChangeListener { v, hasFocus ->
+                v.background = if (hasFocus) focusBg else normalBg
+            }
+            btn.setTextColor(if (selected) Color.WHITE else Color.parseColor("#AAFFFFFF"))
+        }
+        applyBtn(hotBtn, sortMode == 2)
+        applyBtn(newBtn, sortMode == 0)
     }
 
     private fun exitThread() {

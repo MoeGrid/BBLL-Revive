@@ -1,27 +1,19 @@
 package tv.bbll.revive.ui.fragment
 
-import android.app.Dialog
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.text.format.Formatter
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.view.Window
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.widget.AppCompatTextView
@@ -29,6 +21,9 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tv.bbll.revive.BuildConfig
 import tv.bbll.revive.R
 import tv.bbll.revive.cast.CastDebugLog
@@ -60,6 +55,9 @@ class SettingsFragment : Fragment() {
     private var currentSection = 0
     private val currentRows = mutableListOf<SettingRow>()
     private lateinit var adapter: SettingAdapter
+    private var cachedCacheSizeText: String = "计算中..."
+    private var cachedDeviceCap: DeviceCapabilityDetector.DeviceReport? = null
+    private var cachedLanIp: String? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -91,6 +89,50 @@ class SettingsFragment : Fragment() {
         }
         btnCommon.isSelected = true
         showSection(0)
+        loadCacheSizeAsync()
+    }
+
+    private fun loadCacheSizeAsync() {
+        val cacheDir = context?.cacheDir ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val bytes = withContext(Dispatchers.IO) { dirSize(cacheDir) }
+            if (!isAdded) return@launch
+            cachedCacheSizeText = formatSize(bytes)
+            if (currentSection == 0 && currentRows.isNotEmpty()) {
+                currentRows[0].value = cachedCacheSizeText
+                adapter.notifyItemChanged(0)
+            }
+        }
+    }
+
+    private fun loadDeviceInfoAsync() {
+        val appCtx = context?.applicationContext ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val (cap, ip) = withContext(Dispatchers.IO) {
+                val detected = cachedDeviceCap ?: DeviceCapabilityDetector.detect(appCtx)
+                val ipStr = runCatching {
+                    val lanIp = castManager.resolveLanIpv4()
+                    if (lanIp.isNotEmpty()) {
+                        lanIp
+                    } else {
+                        val wm = appCtx.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                        @Suppress("DEPRECATION")
+                        val ipInt = wm?.connectionInfo?.ipAddress ?: 0
+                        @Suppress("DEPRECATION")
+                        if (ipInt != 0) Formatter.formatIpAddress(ipInt) else "已连接"
+                    }
+                }.getOrDefault("已连接")
+                detected to ipStr
+            }
+            if (!isAdded) return@launch
+            cachedDeviceCap = cap
+            cachedLanIp = ip
+            if (currentSection == 5) {
+                currentRows.clear()
+                currentRows.addAll(buildRowsForSection(5))
+                adapter.notifyDataSetChanged()
+            }
+        }
     }
 
     private fun showSection(section: Int) {
@@ -106,6 +148,8 @@ class SettingsFragment : Fragment() {
         currentRows.clear()
         currentRows.addAll(buildRowsForSection(section))
         adapter.notifyDataSetChanged()
+        if (section == 0) loadCacheSizeAsync()
+        if (section == 5 && (cachedDeviceCap == null || cachedLanIp == null)) loadDeviceInfoAsync()
     }
 
     private fun refreshRow(pos: Int) {
@@ -143,12 +187,17 @@ class SettingsFragment : Fragment() {
         return when (section) {
             // 1. 通用设置
             0 -> listOf(
-                SettingRow("清除缓存", formatSize(dirSize(ctx.cacheDir))) { pos ->
+                SettingRow("清除缓存", cachedCacheSizeText) { pos ->
                     showOptionDialog("清除缓存", listOf("确认清除缓存", "取消"), 0) { idx ->
                         if (idx == 0) {
-                            deleteChildren(ctx.cacheDir)
-                            Toast.makeText(ctx, "缓存已清理", Toast.LENGTH_SHORT).show()
-                            refreshRow(pos)
+                            val dir = ctx.cacheDir
+                            viewLifecycleOwner.lifecycleScope.launch {
+                                withContext(Dispatchers.IO) { deleteChildren(dir) }
+                                if (!isAdded) return@launch
+                                cachedCacheSizeText = formatSize(0L)
+                                Toast.makeText(ctx, "缓存已清理", Toast.LENGTH_SHORT).show()
+                                refreshRow(pos)
+                            }
                         }
                     }
                 },
@@ -426,34 +475,24 @@ class SettingsFragment : Fragment() {
             // 5. 设备信息
             else -> {
                 val dm = resources.displayMetrics
-                val ipStr = runCatching {
-                    val lanIp = castManager.resolveLanIpv4()
-                    if (lanIp.isNotEmpty()) {
-                        lanIp
-                    } else {
-                        val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                        @Suppress("DEPRECATION")
-                        val ipInt = wm?.connectionInfo?.ipAddress ?: 0
-                        if (ipInt != 0) Formatter.formatIpAddress(ipInt) else "已连接"
-                    }
-                }.getOrDefault("已连接")
-                val cap = DeviceCapabilityDetector.detect(ctx)
+                val cap = cachedDeviceCap
+                val ipStr = cachedLanIp ?: "检测中..."
                 val resWithHz = buildString {
                     append("${dm.widthPixels}x${dm.heightPixels}")
-                    if (cap.refreshRateHz > 0) append(" @ ${cap.refreshRateHz}Hz")
+                    if ((cap?.refreshRateHz ?: 0) > 0) append(" @ ${cap!!.refreshRateHz}Hz")
                 }
                 listOf(
-                    SettingRow("视频硬解能力", cap.videoSummary()) {
-                        showHardwareDetailDialog("视频硬解能力详情", cap.videoDetailText())
+                    SettingRow("视频硬解能力", cap?.videoSummary() ?: "检测中...") {
+                        cap?.let { showHardwareDetailDialog("视频硬解能力详情", it.videoDetailText()) }
                     },
-                    SettingRow("HDR 显示能力", cap.hdrSummary()) {
-                        showHardwareDetailDialog("HDR 显示能力详情", cap.hdrDetailText())
+                    SettingRow("HDR 显示能力", cap?.hdrSummary() ?: "检测中...") {
+                        cap?.let { showHardwareDetailDialog("HDR 显示能力详情", it.hdrDetailText()) }
                     },
-                    SettingRow("音频解码能力", cap.audioSummary()) {
-                        showHardwareDetailDialog("音频解码能力详情", cap.audioDetailText())
+                    SettingRow("音频解码能力", cap?.audioSummary() ?: "检测中...") {
+                        cap?.let { showHardwareDetailDialog("音频解码能力详情", it.audioDetailText()) }
                     },
-                    SettingRow("运行内存", cap.memorySummary),
-                    SettingRow("内部存储", cap.storageSummary),
+                    SettingRow("运行内存", cap?.memorySummary ?: "检测中..."),
+                    SettingRow("内部存储", cap?.storageSummary ?: "检测中..."),
                     SettingRow("分辨率", resWithHz),
                     SettingRow("CPU", "${Build.HARDWARE} ${Build.SUPPORTED_ABIS.joinToString(" ")}"),
                     SettingRow("设备", "${Build.MANUFACTURER} ${Build.MODEL}"),
