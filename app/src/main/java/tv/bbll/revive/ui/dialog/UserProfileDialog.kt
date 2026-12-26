@@ -72,7 +72,8 @@ class UserProfileDialog(
     private val onOpenFollowing: (() -> Unit)? = null,
     private val onOpenFollowers: (() -> Unit)? = null,
     private val onSwitchAccount: (() -> Unit)? = null,
-    private val onSignedOut: (() -> Unit)? = null
+    private val onSignedOut: (() -> Unit)? = null,
+    private val onFollowChanged: ((Boolean) -> Unit)? = null
 ) : Dialog(context) {
 
     private enum class Tab { VIDEOS, DYNAMICS, COLLECTIONS }
@@ -1025,6 +1026,7 @@ class UserProfileDialog(
                     if (response?.code == 0) {
                         isFollowing = (act == 1)
                         updateFollowButtonUi()
+                        onFollowChanged?.invoke(isFollowing)
                         Toast.makeText(context, if (isFollowing) "已关注" else "已取消关注", Toast.LENGTH_SHORT).show()
                     } else {
                         Toast.makeText(context, response?.message ?: "操作失败", Toast.LENGTH_SHORT).show()

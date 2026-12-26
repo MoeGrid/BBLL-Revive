@@ -91,16 +91,51 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
         leftRecycler.layoutManager = leftLayoutManager
         upAdapter = UpListAdapter(
             recyclerView = leftRecycler,
-            onNearEnd = { loadNextFollowingPage() }
+            onNearEnd = { loadNextFollowingPage() },
+            onLongSelect = { entry ->
+                val uidStr = entry.uid
+                val mid = uidStr?.toLongOrNull() ?: 0L
+                if (uidStr == null || mid <= 0L) {
+                    false
+                } else {
+                    (activity as? MainActivity)?.showUpProfileDialog(
+                        mid = mid,
+                        name = entry.name,
+                        face = entry.avatarUrl.orEmpty(),
+                        onFollowChanged = { isNowFollowing ->
+                            if (!isAdded) return@showUpProfileDialog
+                            if (!isNowFollowing) {
+                                loadedUpUids.remove(uidStr)
+                                val removedIdx = upAdapter.removeByUid(uidStr)
+                                if (selectedUid == uidStr) {
+                                    selectedUid = null
+                                    currentPage = 1
+                                    currentOffset = null
+                                    hasMore = true
+                                    upAdapter.setSelectedUid(null)
+                                    rightRecycler.scrollToPosition(0)
+                                    loadVideos(append = false)
+                                }
+                                if (removedIdx >= 0) {
+                                    val nextFocus = removedIdx.coerceAtMost(upAdapter.itemCount - 1).coerceAtLeast(0)
+                                    focusLeftItem(nextFocus)
+                                }
+                            } else if (uidStr !in loadedUpUids) {
+                                loadFollowingUps()
+                            }
+                        }
+                    )
+                    true
+                }
+            }
         ) { entry ->
-            val isRefresh = (selectedUid == entry.uid)
             selectedUid = entry.uid
             currentPage = 1
             currentOffset = null
             hasMore = true
             tv.bbll.revive.ui.view.RefreshSpinnerOverlay.show(view)
             rightRecycler.scrollToPosition(0)
-            if (isRefresh && entry.uid == null) {
+            if (entry.uid == null) {
                 loadFollowingUps()
             }
             loadVideos(append = false)
@@ -167,9 +202,7 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
         hasMore = true
         tv.bbll.revive.ui.view.RefreshSpinnerOverlay.show(view)
         rightRecycler.scrollToPosition(0)
-        if (selectedUid == null) {
-            loadFollowingUps()
-        }
+        loadFollowingUps()
         loadVideos(append = false)
     }
 
@@ -594,11 +627,36 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
     private class UpListAdapter(
         private val recyclerView: RecyclerView,
         private val onNearEnd: () -> Unit,
+        private val onLongSelect: (UpEntry) -> Boolean,
         private val onSelect: (UpEntry) -> Unit
     ) : RecyclerView.Adapter<UpListAdapter.VH>() {
 
         private val items = mutableListOf<UpEntry>()
         private var selectedPos = 0
+
+        fun removeByUid(uid: String): Int {
+            val idx = items.indexOfFirst { it.uid == uid }
+            if (idx < 0) return -1
+            items.removeAt(idx)
+            if (selectedPos == idx) {
+                selectedPos = 0
+                if (items.isNotEmpty()) notifyItemChanged(0)
+            } else if (selectedPos > idx) {
+                selectedPos--
+            }
+            notifyItemRemoved(idx)
+            return idx
+        }
+
+        fun setSelectedUid(uid: String?) {
+            val old = selectedPos
+            val next = if (uid == null) 0 else items.indexOfFirst { it.uid == uid }.takeIf { it >= 0 } ?: 0
+            if (old != next) {
+                selectedPos = next
+                if (old in items.indices) notifyItemChanged(old)
+                if (next in items.indices) notifyItemChanged(next)
+            }
+        }
 
         fun submitList(newItems: List<UpEntry>, keepSelectedUid: String? = null) {
             val oldSelectedPos = selectedPos
@@ -713,6 +771,17 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
                     notifyItemChanged(now)
                     onSelect(items[now])
                 }
+            }
+
+            val canLongClick = entry.uid != null
+            holder.clickView.isLongClickable = canLongClick
+            if (canLongClick) {
+                holder.clickView.setOnLongClickListener {
+                    val now = holder.bindingAdapterPosition
+                    if (now != RecyclerView.NO_POSITION) onLongSelect(items[now]) else false
+                }
+            } else {
+                holder.clickView.setOnLongClickListener(null)
             }
         }
 

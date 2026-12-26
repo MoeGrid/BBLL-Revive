@@ -318,7 +318,12 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
         ).show()
     }
 
-    fun showUpProfileDialog(mid: Long, name: String, face: String = "") {
+    fun showUpProfileDialog(
+        mid: Long,
+        name: String,
+        face: String = "",
+        onFollowChanged: ((Boolean) -> Unit)? = null
+    ) {
         if (mid <= 0L) return
         UserProfileDialog(
             context = this,
@@ -331,7 +336,8 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
             isSelf = false,
             onSelectVideo = { item ->
                 openVideoPlayer(item.bvid, item.aid, item.cid, item.title, item.upName)
-            }
+            },
+            onFollowChanged = onFollowChanged
         ).show()
     }
 
