@@ -14,12 +14,16 @@ import androidx.appcompat.widget.AppCompatImageView
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.RequestOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tv.bbll.revive.R
 import tv.bbll.revive.data.prefs.AppPreferences
 import tv.bbll.revive.model.video.VideoModel
@@ -34,8 +38,10 @@ import tv.bbll.revive.ui.MainActivity
 import tv.bbll.revive.ui.adapter.MediaCardItem
 import tv.bbll.revive.ui.adapter.MediaCardMapper
 import tv.bbll.revive.ui.adapter.VideoGridAdapter
+import tv.bbll.revive.util.UpLatestPubCache
 import tv.bbll.revive.util.UpListSorter
 import org.koin.android.ext.android.inject
+import java.io.File
 
 class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
 
@@ -66,6 +72,9 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
     private var followingHasMore = false
     private var followingLoading = false
     private var followingLoadGeneration = 0
+    private val upLatestPubCache by lazy {
+        UpLatestPubCache(File(requireContext().applicationContext.cacheDir, UpLatestPubCache.CACHE_FILE_NAME))
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -213,10 +222,19 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
     }
 
     private fun loadUpsByUpdateTime(gen: Int) {
+        followingHasMore = false
         followingLoading = true
         upAdapter.submitList(listOf(UpEntry(null, ALL_UPLOADS_LABEL, null)), selectedUid)
         viewLifecycleOwner.lifecycleScope.launch {
+            withContext(Dispatchers.IO) { upLatestPubCache.loadIfNeeded() }
+            if (!isAdded || gen != followingLoadGeneration) {
+                followingLoading = false
+                return@launch
+            }
+
+            // Phase 1: Scan recent video dynamic feed pages to get exact fresh timestamps for active UPs.
             val recentRaw = mutableListOf<UpListSorter.SortableUp>()
+            val seenInFeed = HashSet<String>()
             var feedPage = 1
             var feedOffset: Long? = null
             var feedHasMore = true
@@ -229,27 +247,23 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
                 }
                 if (!res.ok) break
                 for (entry in res.entries) {
+                    val uidStr = entry.mid.toString()
+                    seenInFeed.add(uidStr)
+                    if (entry.latestPubTime > 0L) {
+                        upLatestPubCache.putIfNewer(uidStr, entry.latestPubTime)
+                    }
                     recentRaw.add(
                         UpListSorter.SortableUp(
-                            uid = entry.mid.toString(),
+                            uid = uidStr,
                             name = entry.uname,
                             avatarUrl = entry.face,
                             latestUpdateSec = entry.latestPubTime
                         )
                     )
                 }
-                val sorted = UpListSorter.mergeAndSortByUpdateTime(recentRaw)
-                loadedUpUids.clear()
-                val list = mutableListOf(UpEntry(null, ALL_UPLOADS_LABEL, null))
-                for (up in sorted) {
-                    if (loadedUpUids.add(up.uid)) {
-                        list.add(UpEntry(up.uid, up.name, up.avatarUrl))
-                    }
-                }
-                upAdapter.submitList(list, selectedUid)
-                if (pendingFocusFollowingList && list.size > 1) {
-                    pendingFocusFollowingList = false
-                    focusLeftItem(1)
+                if (feedPage == 1 && recentRaw.isNotEmpty()) {
+                    val sorted = UpListSorter.mergeAndSortByUpdateTime(recentRaw)
+                    submitSortedUps(sorted)
                 }
                 feedHasMore = res.hasMore && res.offset > 0L
                 feedOffset = res.offset
@@ -260,8 +274,110 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
                 followingLoading = false
                 return@launch
             }
+
+            // Phase 2: Load all followed UPs so the entire list can be sorted globally by update time.
+            val myMid = appState.userMid
+            val allFollowings = mutableListOf<UpListSorter.SortableUp>()
+            if (myMid > 0L) {
+                var page = 1
+                var more = true
+                while (more && page <= MAX_FOLLOWING_PAGES) {
+                    val res = biliExtApi.fetchFollowings(vmid = myMid, page = page, pageSize = 50)
+                    if (!isAdded || gen != followingLoadGeneration) {
+                        followingLoading = false
+                        return@launch
+                    }
+                    if (!res.ok) break
+                    for (entry in res.entries) {
+                        allFollowings.add(
+                            UpListSorter.SortableUp(
+                                uid = entry.mid.toString(),
+                                name = entry.uname,
+                                avatarUrl = entry.face,
+                                followTimeSec = entry.mtime
+                            )
+                        )
+                    }
+                    more = res.hasMore
+                    page++
+                }
+            }
+
+            if (!isAdded || gen != followingLoadGeneration) {
+                followingLoading = false
+                return@launch
+            }
             followingLoading = false
-            loadNextFollowingPage(gen)
+
+            val globalSorted = UpListSorter.sortAllByUpdateTime(
+                recentUps = recentRaw,
+                followedUps = allFollowings,
+                knownUpdateSecByUid = upLatestPubCache.snapshotTimestamps()
+            )
+            submitSortedUps(globalSorted)
+            withContext(Dispatchers.IO) { upLatestPubCache.flush() }
+
+            // Phase 3: Gently backfill exact latest upload timestamps for inactive UPs not in feed or cache.
+            val nowMs = System.currentTimeMillis()
+            val toBackfill = allFollowings.filter { up ->
+                up.uid !in seenInFeed && !upLatestPubCache.isFresh(up.uid, nowMs)
+            }
+            if (toBackfill.isEmpty()) return@launch
+
+            var consecutiveFailures = 0
+            var updatedSinceLastApply = 0
+            for (up in toBackfill) {
+                if (!isAdded || gen != followingLoadGeneration) return@launch
+                val midLong = up.uid.toLongOrNull() ?: continue
+                val res = biliExtApi.fetchUserVideos(mid = midLong, page = 1, pageSize = 1)
+                if (!isAdded || gen != followingLoadGeneration) return@launch
+                if (res.ok) {
+                    consecutiveFailures = 0
+                    val latestSec = res.entries.firstOrNull()?.createdSec ?: 0L
+                    upLatestPubCache.put(up.uid, latestSec)
+                    updatedSinceLastApply++
+                    if (updatedSinceLastApply >= BACKFILL_BATCH_APPLY_SIZE) {
+                        updatedSinceLastApply = 0
+                        val resorted = UpListSorter.sortAllByUpdateTime(
+                            recentUps = recentRaw,
+                            followedUps = allFollowings,
+                            knownUpdateSecByUid = upLatestPubCache.snapshotTimestamps()
+                        )
+                        submitSortedUps(resorted)
+                        withContext(Dispatchers.IO) { upLatestPubCache.flush() }
+                    }
+                } else {
+                    consecutiveFailures++
+                    if (consecutiveFailures >= MAX_BACKFILL_CONSECUTIVE_FAILURES) break
+                }
+                delay(BACKFILL_REQUEST_DELAY_MS)
+            }
+
+            if (updatedSinceLastApply > 0 && isAdded && gen == followingLoadGeneration) {
+                val resorted = UpListSorter.sortAllByUpdateTime(
+                    recentUps = recentRaw,
+                    followedUps = allFollowings,
+                    knownUpdateSecByUid = upLatestPubCache.snapshotTimestamps()
+                )
+                submitSortedUps(resorted)
+                withContext(Dispatchers.IO) { upLatestPubCache.flush() }
+            }
+        }
+    }
+
+    private fun submitSortedUps(sorted: List<UpListSorter.SortableUp>) {
+        loadedUpUids.clear()
+        val list = ArrayList<UpEntry>(sorted.size + 1)
+        list.add(UpEntry(null, ALL_UPLOADS_LABEL, null))
+        for (up in sorted) {
+            if (loadedUpUids.add(up.uid)) {
+                list.add(UpEntry(up.uid, up.name, up.avatarUrl))
+            }
+        }
+        upAdapter.submitList(list, selectedUid)
+        if (pendingFocusFollowingList && list.size > 1) {
+            pendingFocusFollowingList = false
+            focusLeftItem(1)
         }
     }
 
@@ -281,7 +397,7 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
             val allFollowings = mutableListOf<UpListSorter.SortableUp>()
             var page = 1
             var more = true
-            while (more && page <= MAX_NAME_SORT_PAGES) {
+            while (more && page <= MAX_FOLLOWING_PAGES) {
                 val res = biliExtApi.fetchFollowings(vmid = myMid, page = page, pageSize = 50)
                 if (!isAdded || gen != followingLoadGeneration) {
                     followingLoading = false
@@ -307,17 +423,10 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
             }
             followingLoading = false
             val sorted = UpListSorter.sortByName(allFollowings)
-            loadedUpUids.clear()
-            val list = mutableListOf(UpEntry(null, ALL_UPLOADS_LABEL, null))
-            for (up in sorted) {
-                if (loadedUpUids.add(up.uid)) {
-                    list.add(UpEntry(up.uid, up.name, up.avatarUrl))
-                }
-            }
-            upAdapter.submitList(list, selectedUid)
+            submitSortedUps(sorted)
             if (pendingFocusFollowingList) {
                 pendingFocusFollowingList = false
-                focusLeftItem(if (list.size > 1) 1 else 0)
+                focusLeftItem(if (sorted.isNotEmpty()) 1 else 0)
             }
         }
     }
@@ -492,14 +601,34 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
         private var selectedPos = 0
 
         fun submitList(newItems: List<UpEntry>, keepSelectedUid: String? = null) {
-            items.clear()
-            items.addAll(newItems)
-            selectedPos = if (keepSelectedUid == null) {
+            val oldSelectedPos = selectedPos
+            val newSelectedPos = if (keepSelectedUid == null) {
                 0
             } else {
-                items.indexOfFirst { it.uid == keepSelectedUid }.takeIf { it >= 0 } ?: 0
+                newItems.indexOfFirst { it.uid == keepSelectedUid }.takeIf { it >= 0 } ?: 0
             }
-            notifyDataSetChanged()
+            if (items == newItems) {
+                if (oldSelectedPos != newSelectedPos) {
+                    selectedPos = newSelectedPos
+                    if (oldSelectedPos in items.indices) notifyItemChanged(oldSelectedPos)
+                    if (newSelectedPos in items.indices) notifyItemChanged(newSelectedPos)
+                }
+                return
+            }
+            val oldItems = ArrayList(items)
+            val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+                override fun getOldListSize(): Int = oldItems.size
+                override fun getNewListSize(): Int = newItems.size
+                override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                    oldItems[oldItemPosition].uid == newItems[newItemPosition].uid
+                override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                    oldItems[oldItemPosition] == newItems[newItemPosition] &&
+                        (oldItemPosition == oldSelectedPos) == (newItemPosition == newSelectedPos)
+            })
+            items.clear()
+            items.addAll(newItems)
+            selectedPos = newSelectedPos
+            diff.dispatchUpdatesTo(this)
         }
 
         fun appendItems(moreItems: List<UpEntry>) {
@@ -606,8 +735,11 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
     companion object {
         private const val ARG_FOCUS_FOLLOWING_LIST = "focus_following_list"
         private const val ALL_UPLOADS_LABEL = "全部投稿"
-        private const val MAX_UPDATE_FEED_PAGES = 5
-        private const val MAX_NAME_SORT_PAGES = 20
+        private const val MAX_UPDATE_FEED_PAGES = 15
+        private const val MAX_FOLLOWING_PAGES = 60
+        private const val BACKFILL_BATCH_APPLY_SIZE = 5
+        private const val BACKFILL_REQUEST_DELAY_MS = 120L
+        private const val MAX_BACKFILL_CONSECUTIVE_FAILURES = 3
 
         fun newInstance(focusFollowingList: Boolean = false): DynamicFragment =
             DynamicFragment().apply {

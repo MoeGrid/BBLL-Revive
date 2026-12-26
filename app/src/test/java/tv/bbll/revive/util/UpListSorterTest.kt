@@ -38,4 +38,28 @@ class UpListSorterTest {
         // English comes before Chinese in Locale.CHINA Collator; Chinese sorted by Pinyin: 阿(a) < 影(y) < 张(z)
         assertEquals(listOf("4", "1", "5", "2", "3"), sorted.map { it.uid })
     }
+
+    @Test
+    fun sortAllByUpdateTime_sortsInactiveFollowedUpsGloballyUsingKnownTimestamps() {
+        val recent = listOf(
+            UpListSorter.SortableUp("10", "今日更新", null, latestUpdateSec = 1_800_000_000L)
+        )
+        val followed = listOf(
+            // Followed more recently, but last updated in 2023
+            UpListSorter.SortableUp("20", "假美食po主", null, followTimeSec = 1_750_000_000L),
+            // Followed long ago, but last updated in Nov 2026
+            UpListSorter.SortableUp("30", "手工耿", null, followTimeSec = 1_500_000_000L),
+            // No uploads ever
+            UpListSorter.SortableUp("40", "零投稿UP", null, followTimeSec = 1_790_000_000L),
+            // Already in recent feed
+            UpListSorter.SortableUp("10", "今日更新", null, followTimeSec = 1_600_000_000L)
+        )
+        val cache = mapOf(
+            "20" to 1_700_524_800L, // 2023-11-21
+            "30" to 1_794_182_400L, // 2026-11-09
+            "40" to 0L
+        )
+        val sorted = UpListSorter.sortAllByUpdateTime(recent, followed, cache)
+        assertEquals(listOf("10", "30", "20", "40"), sorted.map { it.uid })
+    }
 }
