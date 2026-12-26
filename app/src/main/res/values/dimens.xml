@@ -9,7 +9,6 @@
     <dimen name="px120">120.0px</dimen>
     <dimen name="px13">13.0px</dimen>
     <dimen name="px14">14.0px</dimen>
-    <dimen name="px1400">1400.0px</dimen>
     <dimen name="px15">15.0px</dimen>
     <dimen name="px150">150.0px</dimen>
     <dimen name="px160">160.0px</dimen>
@@ -45,23 +44,18 @@
     <dimen name="px400">400.0px</dimen>
     <dimen name="px432">432.0px</dimen>
     <dimen name="px45">45.0px</dimen>
-    <dimen name="px470">470.0px</dimen>
     <dimen name="px5">5.0px</dimen>
     <dimen name="px50">50.0px</dimen>
-    <dimen name="px500">500.0px</dimen>
     <dimen name="px55">55.0px</dimen>
     <dimen name="px550">550.0px</dimen>
     <dimen name="px560">560.0px</dimen>
     <dimen name="px6">6.0px</dimen>
     <dimen name="px60">60.0px</dimen>
-    <dimen name="px600">600.0px</dimen>
     <dimen name="px650">650.0px</dimen>
     <dimen name="px7">7.0px</dimen>
     <dimen name="px70">70.0px</dimen>
     <dimen name="px700">700.0px</dimen>
     <dimen name="px8">8.0px</dimen>
     <dimen name="px80">80.0px</dimen>
-    <dimen name="px800">800.0px</dimen>
     <dimen name="px90">90.0px</dimen>
-    <dimen name="px935">935.0px</dimen>
 </resources>

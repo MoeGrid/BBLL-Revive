@@ -7,8 +7,9 @@ import tv.bbll.revive.R
 import tv.bbll.revive.data.prefs.AppPreferences
 
 /**
- * Centralized theme-aware color & drawable palette so Dark ("黑色") and Pink ("粉红")
- * themes stay visually consistent across spinners, placeholders, surfaces, and TV focus highlights.
+ * Centralized theme-aware color & drawable palette so Dark ("黑色"), Gray ("灰色"),
+ * and Pink ("粉红") themes stay visually consistent across spinners, placeholders,
+ * surfaces, and TV focus highlights.
  */
 object ThemePalette {
 

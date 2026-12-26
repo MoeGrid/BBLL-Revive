@@ -19,11 +19,8 @@ import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
-import com.bumptech.glide.request.RequestOptions
 import org.koin.android.ext.android.inject
 import tv.bbll.revive.AppState
-import tv.bbll.revive.R
-import tv.bbll.revive.model.video.VideoModel
 import tv.bbll.revive.model.video.detail.VideoDetailModel
 import tv.bbll.revive.network.NetResultCallback
 import tv.bbll.revive.network.NetworkManager

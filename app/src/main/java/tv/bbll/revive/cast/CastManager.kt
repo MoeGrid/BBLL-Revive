@@ -2,7 +2,6 @@ package tv.bbll.revive.cast
 
 import android.content.Context
 import android.media.AudioManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import tv.bbll.revive.util.LanNetworkUtils
@@ -12,8 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.json.JSONObject
 import java.lang.ref.WeakReference
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.util.UUID
 
 class CastManager(private val context: Context) {

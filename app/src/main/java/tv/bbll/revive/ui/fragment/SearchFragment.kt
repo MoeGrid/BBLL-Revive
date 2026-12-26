@@ -11,7 +11,6 @@ import android.text.Editable
 import android.text.Html
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -19,7 +18,6 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.Fragment
@@ -138,7 +136,6 @@ class SearchFragment : Fragment() {
         resultTabLayout = resultContainer.findViewById(R.id.tab_search_result)
         orderButton = resultContainer.findViewById(R.id.button_order)
         orderText = resultContainer.findViewById(R.id.text_order)
-        resultContainer.findViewById<View>(R.id.view_pager_result)?.visibility = View.GONE
 
         val searchTabs = listOf(
             "视频" to SearchType.Video,

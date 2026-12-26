@@ -41,7 +41,6 @@ import tv.bbll.revive.ui.fragment.SettingsFragment
 import tv.bbll.revive.ui.fragment.SignInFragment
 import tv.bbll.revive.ui.fragment.UpSpaceFragment
 import tv.bbll.revive.ui.fragment.VideoDetailFragment
-import tv.bbll.revive.ui.fragment.VideoFeedFragment
 import tv.bbll.revive.ui.player.VideoPlayerFragment
 import tv.bbll.revive.ui.view.TabBarView
 import tv.bbll.revive.update.AppUpdater

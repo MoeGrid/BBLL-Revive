@@ -150,7 +150,6 @@
     <id name="view_keyboard" />
     <id name="view_login" />
     <id name="view_next" />
-    <id name="view_pager_result" />
     <id name="view_related" />
     <id name="view_search_result" />
     <id name="view_stat" />

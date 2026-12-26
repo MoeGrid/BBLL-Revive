@@ -5,18 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
-import android.view.Window
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -35,7 +30,6 @@ import tv.bbll.revive.util.FormatUtils
 import tv.bbll.revive.util.ThemePalette
 import java.io.File
 import java.io.FileOutputStream
-import java.util.Locale
 
 /**
  * GitHub Release update checker and in-app APK downloader/installer backed by shared OkHttpClient.

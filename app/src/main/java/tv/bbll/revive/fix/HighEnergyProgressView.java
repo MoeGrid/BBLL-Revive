@@ -8,12 +8,16 @@ import android.util.AttributeSet;
 import android.view.View;
 import java.util.Arrays;
 
-/* JADX INFO: loaded from: classes3.dex */
+/**
+ * Renders Bilibili's high-energy (高能进度条) popularity curve behind the player scrub bar.
+ */
 public final class HighEnergyProgressView extends View {
     private static final float CURVE_BOTTOM_RATIO = 1.0f;
     private static final float CURVE_RANGE_RATIO = 0.82f;
     private static final float[] EMPTY = new float[0];
     private static final String TRACK_HORIZONTAL_INSET_DIMEN = "px20";
+    private static final int CURVE_FILL_COLOR = 0x2CE96B8D;
+
     private float[] data;
     private final Paint fillPaint;
     private final Path fillPath;
@@ -21,7 +25,7 @@ public final class HighEnergyProgressView extends View {
 
     public HighEnergyProgressView(Context context) {
         super(context);
-        this.fillPaint = new Paint(1);
+        this.fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         this.fillPath = new Path();
         this.data = EMPTY;
         init();
@@ -29,15 +33,15 @@ public final class HighEnergyProgressView extends View {
 
     public HighEnergyProgressView(Context context, AttributeSet attributeSet) {
         super(context, attributeSet);
-        this.fillPaint = new Paint(1);
+        this.fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         this.fillPath = new Path();
         this.data = EMPTY;
         init();
     }
 
-    public HighEnergyProgressView(Context context, AttributeSet attributeSet, int i4) {
-        super(context, attributeSet, i4);
-        this.fillPaint = new Paint(1);
+    public HighEnergyProgressView(Context context, AttributeSet attributeSet, int defStyleAttr) {
+        super(context, attributeSet, defStyleAttr);
+        this.fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         this.fillPath = new Path();
         this.data = EMPTY;
         init();
@@ -47,20 +51,20 @@ public final class HighEnergyProgressView extends View {
         setWillNotDraw(false);
         setFocusable(false);
         setClickable(false);
-        setImportantForAccessibility(2);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         this.trackHorizontalInset = resolveDimension(TRACK_HORIZONTAL_INSET_DIMEN, dp(20.0f));
         this.fillPaint.setStyle(Paint.Style.FILL);
-        this.fillPaint.setColor(753492365);
+        this.fillPaint.setColor(CURVE_FILL_COLOR);
     }
 
-    public void setData(float[] fArr) {
-        float[] fArrCopyOf;
-        if (fArr == null || fArr.length < 2) {
-            fArrCopyOf = EMPTY;
+    public void setData(float[] samples) {
+        float[] copy;
+        if (samples == null || samples.length < 2) {
+            copy = EMPTY;
         } else {
-            fArrCopyOf = Arrays.copyOf(fArr, fArr.length);
+            copy = Arrays.copyOf(samples, samples.length);
         }
-        this.data = fArrCopyOf;
+        this.data = copy;
         rebuildPaths(getWidth(), getHeight());
         invalidate();
     }
@@ -69,13 +73,13 @@ public final class HighEnergyProgressView extends View {
         setData(null);
     }
 
-    @Override // android.view.View
-    protected void onSizeChanged(int i4, int i7, int i8, int i9) {
-        super.onSizeChanged(i4, i7, i8, i9);
-        rebuildPaths(i4, i7);
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        rebuildPaths(w, h);
     }
 
-    @Override // android.view.View
+    @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (this.data.length < 2 || this.fillPath.isEmpty()) {
@@ -84,52 +88,50 @@ public final class HighEnergyProgressView extends View {
         canvas.drawPath(this.fillPath, this.fillPaint);
     }
 
-    private void rebuildPaths(int i4, int i7) {
+    private void rebuildPaths(int width, int height) {
         this.fillPath.reset();
-        if (this.data.length < 2 || i4 <= 0 || i7 <= 0) {
+        if (this.data.length < 2 || width <= 0 || height <= 0) {
             return;
         }
-        float fMax = Math.max(CURVE_BOTTOM_RATIO, i7 * CURVE_BOTTOM_RATIO);
-        float f7 = CURVE_RANGE_RATIO * fMax;
-        float f8 = i4;
-        float fMin = Math.min(this.trackHorizontalInset, 0.25f * f8);
-        float fMax2 = Math.max(CURVE_BOTTOM_RATIO + fMin, f8 - fMin);
-        float f9 = fMax2 - fMin;
-        int i8 = 0;
-        float fCurveY = curveY(fMax, f7, this.data[0]);
-        this.fillPath.moveTo(fMin, fMax);
-        this.fillPath.lineTo(fMin, fCurveY);
-        float f10 = fCurveY;
-        float f11 = fMin;
-        while (i8 < this.data.length) {
-            float length = ((i8 * f9) / (this.data.length - 1)) + fMin;
-            float fCurveY2 = curveY(fMax, f7, this.data[i8]);
-            if (i8 > 0) {
-                float f12 = (f11 + length) * 0.5f;
-                this.fillPath.cubicTo(f12, f10, f12, fCurveY2, length, fCurveY2);
+        float bottomY = Math.max(CURVE_BOTTOM_RATIO, height * CURVE_BOTTOM_RATIO);
+        float amplitude = CURVE_RANGE_RATIO * bottomY;
+        float viewWidth = width;
+        float startX = Math.min(this.trackHorizontalInset, 0.25f * viewWidth);
+        float endX = Math.max(CURVE_BOTTOM_RATIO + startX, viewWidth - startX);
+        float spanX = endX - startX;
+        float firstY = curveY(bottomY, amplitude, this.data[0]);
+        this.fillPath.moveTo(startX, bottomY);
+        this.fillPath.lineTo(startX, firstY);
+        float prevY = firstY;
+        float prevX = startX;
+        for (int i = 0; i < this.data.length; i++) {
+            float x = ((i * spanX) / (this.data.length - 1)) + startX;
+            float y = curveY(bottomY, amplitude, this.data[i]);
+            if (i > 0) {
+                float midX = (prevX + x) * 0.5f;
+                this.fillPath.cubicTo(midX, prevY, midX, y, x, y);
             }
-            i8++;
-            f11 = length;
-            f10 = fCurveY2;
+            prevX = x;
+            prevY = y;
         }
-        this.fillPath.lineTo(fMax2, fMax);
+        this.fillPath.lineTo(endX, bottomY);
         this.fillPath.close();
     }
 
-    private float curveY(float f7, float f8, float f9) {
-        return f7 - (f8 * clamp(f9));
+    private float curveY(float bottomY, float amplitude, float normalizedSample) {
+        return bottomY - (amplitude * clamp(normalizedSample));
     }
 
-    private float clamp(float f7) {
-        return Math.max(0.0f, Math.min(CURVE_BOTTOM_RATIO, f7));
+    private float clamp(float value) {
+        return Math.max(0.0f, Math.min(CURVE_BOTTOM_RATIO, value));
     }
 
-    private int resolveDimension(String str, int i4) {
-        int identifier = getResources().getIdentifier(str, "dimen", getContext().getPackageName());
-        return identifier == 0 ? i4 : getResources().getDimensionPixelSize(identifier);
+    private int resolveDimension(String dimenName, int fallbackPx) {
+        int identifier = getResources().getIdentifier(dimenName, "dimen", getContext().getPackageName());
+        return identifier == 0 ? fallbackPx : getResources().getDimensionPixelSize(identifier);
     }
 
-    private int dp(float f7) {
-        return Math.round(f7 * getResources().getDisplayMetrics().density);
+    private int dp(float dpValue) {
+        return Math.round(dpValue * getResources().getDisplayMetrics().density);
     }
 }
