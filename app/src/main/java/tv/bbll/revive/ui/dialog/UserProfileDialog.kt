@@ -99,6 +99,9 @@ class UserProfileDialog(
     private var videosLoading = false
     private var videosLoadedOnce = false
     private var didAutoLocateVideo = false
+    private var pendingAutoLocate = !isSelf && (currentBvid.isNotEmpty() || currentAid > 0L)
+    private var userNavigatedVideos = false
+    private var autoLocateGeneration = 0
 
     // Dynamics tab state
     private var dynamicsOffset = ""
@@ -185,21 +188,23 @@ class UserProfileDialog(
         root.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
             if (!isShowing) return@addOnGlobalFocusChangeListener
             val rv = currentActiveRecyclerView() ?: return@addOnGlobalFocusChangeListener
-            val newInList = newFocus != null && isViewDescendant(rv, newFocus)
+            val newInList = newFocus != null && isFocusInsideRecyclerView(rv, newFocus)
             if (newInList) {
                 lastFocusedInActiveList = true
-                rv.findContainingViewHolder(newFocus!!)?.bindingAdapterPosition
-                    ?.takeIf { it != RecyclerView.NO_POSITION }
-                    ?.let { lastListAdapterPos = it }
+                if (newFocus !== rv) {
+                    rv.findContainingViewHolder(newFocus!!)?.bindingAdapterPosition
+                        ?.takeIf { it != RecyclerView.NO_POSITION }
+                        ?.let { lastListAdapterPos = it }
+                }
                 return@addOnGlobalFocusChangeListener
             }
 
             // Note: when RecyclerView detaches/recycles a focused ViewHolder during fast scroll,
             // oldFocus.parent is already null, so isViewDescendant(rv, oldFocus) returns false.
-            // Tracking lastFocusedInActiveList catches that detached-focus escape to header buttons.
-            val wasInList = lastFocusedInActiveList || (oldFocus != null && isViewDescendant(rv, oldFocus))
+            // Tracking lastFocusedInActiveList catches that detached-focus escape to header views.
+            val wasInList = lastFocusedInActiveList || (oldFocus != null && isFocusInsideRecyclerView(rv, oldFocus))
             if (wasInList) {
-                if (oldFocus != null && isViewDescendant(rv, oldFocus)) {
+                if (oldFocus != null && oldFocus !== rv && isViewDescendant(rv, oldFocus)) {
                     rv.findContainingViewHolder(oldFocus)?.bindingAdapterPosition
                         ?.takeIf { it != RecyclerView.NO_POSITION }
                         ?.let { lastListAdapterPos = it }
@@ -207,24 +212,11 @@ class UserProfileDialog(
                 val recentNonUp = lastDpadKeyCode != KeyEvent.KEYCODE_DPAD_UP &&
                     (System.currentTimeMillis() - lastDpadTimeMs) < 800L
                 if (recentNonUp) {
-                    rv.post {
-                        if (!isShowing) return@post
-                        val cur = currentFocus
-                        if (cur != null && isViewDescendant(rv, cur)) return@post
-                        val count = rv.adapter?.itemCount ?: 0
-                        if (count <= 0) return@post
+                    val count = rv.adapter?.itemCount ?: 0
+                    if (count > 0) {
                         val targetPos = lastListAdapterPos.coerceIn(0, count - 1)
-                        val vh = rv.findViewHolderForAdapterPosition(targetPos)
-                        if (vh != null) {
-                            vh.itemView.requestFocus()
-                        } else {
-                            rv.scrollToPosition(targetPos)
-                            rv.post {
-                                if (!isShowing) return@post
-                                rv.findViewHolderForAdapterPosition(targetPos)?.itemView?.requestFocus()
-                                    ?: rv.getChildAt((rv.childCount - 1).coerceAtLeast(0))?.requestFocus()
-                            }
-                        }
+                        rv.requestFocus()
+                        focusRecyclerPositionAfterLayout(rv, targetPos, attempt = 0)
                     }
                 } else {
                     lastFocusedInActiveList = false
@@ -323,18 +315,34 @@ class UserProfileDialog(
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             val now = System.currentTimeMillis()
-            when (event.keyCode) {
+            val isDpad = when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP,
                 KeyEvent.KEYCODE_DPAD_DOWN,
                 KeyEvent.KEYCODE_DPAD_LEFT,
-                KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    lastDpadKeyCode = event.keyCode
-                    lastDpadTimeMs = now
+                KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                else -> false
+            }
+            if (isDpad) {
+                lastDpadKeyCode = event.keyCode
+                lastDpadTimeMs = now
+                if (activeTab == Tab.VIDEOS) {
+                    userNavigatedVideos = true
+                    pendingAutoLocate = false
+                    autoLocateGeneration++
                 }
             }
             val rv = currentActiveRecyclerView()
-            val focusInList = rv != null && (lastFocusedInActiveList || (currentFocus != null && isViewDescendant(rv, currentFocus!!)))
-            if (focusInList && rv != null) {
+            val focused = currentFocus
+            val focusInList = rv != null && (
+                (focused != null && isFocusInsideRecyclerView(rv, focused)) ||
+                    (focused == null && lastFocusedInActiveList)
+                )
+            if (focusInList && rv != null && isDpad) {
+                val grid = rv.layoutManager as? GridLayoutManager
+                if (grid != null) {
+                    return handleGridDpadKey(rv, grid, event, now)
+                }
+                // LinearLayoutManager (Dynamics tab)
                 if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                     triggerLoadMoreForActiveTab()
                 }
@@ -349,6 +357,168 @@ class UserProfileDialog(
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    /**
+     * Deterministic adapter-position D-pad navigation for GridLayoutManager lists
+     * (投稿 / 合集与系列 / 合集内视频). Bypassing Android's geometric FocusFinder guarantees
+     * that rapid long-press DPAD_DOWN / LEFT / RIGHT can NEVER escape focus to header views
+     * (like 个人介绍 or 已关注).
+     */
+    private fun handleGridDpadKey(
+        rv: RecyclerView,
+        grid: GridLayoutManager,
+        event: KeyEvent,
+        now: Long
+    ): Boolean {
+        val count = rv.adapter?.itemCount ?: 0
+        if (count <= 0) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                releaseListFocusToTop()
+                return true
+            }
+            return true
+        }
+        val span = grid.spanCount.coerceAtLeast(1)
+        val focused = currentFocus
+        val currentPos = if (focused != null && focused !== rv && isViewDescendant(rv, focused)) {
+            rv.findContainingViewHolder(focused)?.bindingAdapterPosition
+                ?.takeIf { it != RecyclerView.NO_POSITION }
+                ?: lastListAdapterPos
+        } else {
+            lastListAdapterPos
+        }.coerceIn(0, count - 1)
+
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (currentPos % span > 0) {
+                    moveGridFocusTo(rv, currentPos - 1)
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (currentPos % span < span - 1 && currentPos + 1 < count) {
+                    moveGridFocusTo(rv, currentPos + 1)
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                triggerLoadMoreForActiveTab()
+                if (event.repeatCount > 0) {
+                    if (now - lastRepeatNavTimeMs < 85L) return true
+                    lastRepeatNavTimeMs = now
+                }
+                val nextPos = when {
+                    currentPos + span < count -> currentPos + span
+                    currentPos / span < (count - 1) / span -> count - 1
+                    else -> currentPos
+                }
+                if (nextPos != currentPos) {
+                    moveGridFocusTo(rv, nextPos)
+                } else {
+                    // Already at last loaded row: ensure fully scrolled to bottom and keep focus pinned
+                    val vh = rv.findViewHolderForAdapterPosition(currentPos)
+                    if (vh != null && vh.itemView.bottom > rv.height - rv.paddingBottom) {
+                        rv.scrollBy(0, vh.itemView.bottom - (rv.height - rv.paddingBottom))
+                    }
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (currentPos < span) {
+                    if (event.repeatCount == 0) {
+                        releaseListFocusToTop()
+                    }
+                    return true
+                }
+                if (event.repeatCount > 0) {
+                    if (now - lastRepeatNavTimeMs < 85L) return true
+                    lastRepeatNavTimeMs = now
+                }
+                moveGridFocusTo(rv, currentPos - span)
+                return true
+            }
+            else -> return false
+        }
+    }
+
+    private fun releaseListFocusToTop() {
+        lastFocusedInActiveList = false
+        val target: View = when (activeTab) {
+            Tab.VIDEOS -> tabVideos
+            Tab.DYNAMICS -> tabDynamics
+            Tab.COLLECTIONS -> if (activeCollection != null) collectionBackBtn else tabCollections
+        }
+        target.requestFocus()
+    }
+
+    private fun moveGridFocusTo(rv: RecyclerView, targetPos: Int) {
+        val count = rv.adapter?.itemCount ?: 0
+        if (count <= 0) return
+        val safePos = targetPos.coerceIn(0, count - 1)
+        lastListAdapterPos = safePos
+        lastFocusedInActiveList = true
+
+        val vh = rv.findViewHolderForAdapterPosition(safePos)
+        if (vh != null) {
+            val itemView = vh.itemView
+            // Focus the target FIRST while it is attached so scrolling never detaches a focused view!
+            itemView.requestFocus()
+            val minTop = rv.paddingTop
+            val maxBottom = rv.height - rv.paddingBottom
+            if (itemView.top < minTop) {
+                rv.scrollBy(0, itemView.top - minTop)
+            } else if (itemView.bottom > maxBottom) {
+                rv.scrollBy(0, itemView.bottom - maxBottom)
+            }
+            return
+        }
+
+        // Target is off-screen and not bound yet: hold focus on `rv` itself (never detached)
+        // while scrolling target into view, then transfer focus once layout binds it.
+        rv.requestFocus()
+        scrollRecyclerToCenter(rv, safePos)
+        focusRecyclerPositionAfterLayout(rv, safePos, attempt = 0)
+    }
+
+    private fun scrollRecyclerToCenter(rv: RecyclerView, targetPos: Int) {
+        val lm = rv.layoutManager as? LinearLayoutManager
+        if (lm != null && rv.height > 0) {
+            val approxItemH = rv.getChildAt(0)?.height?.takeIf { it > 0 } ?: (rv.height / 2)
+            val offset = ((rv.height - approxItemH) / 3).coerceAtLeast(0)
+            lm.scrollToPositionWithOffset(targetPos, offset)
+        } else {
+            rv.scrollToPosition(targetPos)
+        }
+    }
+
+    private fun focusRecyclerPositionAfterLayout(
+        rv: RecyclerView,
+        targetPos: Int,
+        attempt: Int,
+        expectedAutoLocateGen: Int? = null,
+        onFocused: (() -> Unit)? = null
+    ) {
+        rv.postOnAnimation {
+            if (!isShowing) return@postOnAnimation
+            if (expectedAutoLocateGen != null && expectedAutoLocateGen != autoLocateGeneration) return@postOnAnimation
+            val count = rv.adapter?.itemCount ?: 0
+            if (count <= 0) return@postOnAnimation
+            val safePos = targetPos.coerceIn(0, count - 1)
+            val vh = rv.findViewHolderForAdapterPosition(safePos)
+            if (vh != null) {
+                lastListAdapterPos = safePos
+                lastFocusedInActiveList = true
+                vh.itemView.requestFocus()
+                onFocused?.invoke()
+            } else if (attempt < 10) {
+                scrollRecyclerToCenter(rv, safePos)
+                focusRecyclerPositionAfterLayout(rv, safePos, attempt + 1, expectedAutoLocateGen, onFocused)
+            } else {
+                rv.getChildAt(0)?.requestFocus()
+                onFocused?.invoke()
+            }
+        }
     }
 
     private fun triggerLoadMoreForActiveTab() {
@@ -928,6 +1098,9 @@ class UserProfileDialog(
         }
     }
 
+    private fun isFocusInsideRecyclerView(rv: RecyclerView, view: View): Boolean =
+        view === rv || isViewDescendant(rv, view)
+
     private fun isViewDescendant(parent: ViewGroup, child: View): Boolean {
         var cur = child.parent
         while (cur != null) {
@@ -938,24 +1111,22 @@ class UserProfileDialog(
     }
 
     /**
-     * Prevents rapid long-press DPAD_DOWN/LEFT/RIGHT inside a scrollable RecyclerView from
-     * escaping out of the list back up to the dialog header buttons while new rows/pages are binding.
+     * Prevents DPAD_DOWN/LEFT/RIGHT inside a scrollable RecyclerView from escaping out of the
+     * list back up to the dialog header views. Also allows the RecyclerView itself to briefly
+     * hold focus while an off-screen ViewHolder is being laid out.
      */
     private fun createFocusTrappedRecyclerView(): RecyclerView = object : RecyclerView(context) {
         init {
             itemAnimator = null
             setItemViewCacheSize(12)
+            isFocusable = true
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
 
         override fun focusSearch(focused: View?, direction: Int): View? {
             val next = super.focusSearch(focused, direction)
             if (focused != null && (direction == View.FOCUS_DOWN || direction == View.FOCUS_LEFT || direction == View.FOCUS_RIGHT)) {
-                if (next == null || !isViewDescendant(this, next)) {
-                    if (direction == View.FOCUS_DOWN && canScrollVertically(1)) {
-                        val step = (focused.height.takeIf { it > 0 } ?: (height / 2).coerceAtLeast(120))
-                        scrollBy(0, step)
-                    }
+                if (next == null || !isFocusInsideRecyclerView(this, next)) {
                     return focused
                 }
             }
@@ -966,6 +1137,8 @@ class UserProfileDialog(
     private fun switchTab(tab: Tab, dp: Float, focusColor: Int, activeColor: Int) {
         if (activeTab == tab) return
         activeTab = tab
+        lastFocusedInActiveList = false
+        lastListAdapterPos = 0
         updateTabStyles(dp, focusColor, activeColor)
 
         videosRecycler.visibility = if (tab == Tab.VIDEOS) View.VISIBLE else View.GONE
@@ -1165,25 +1338,8 @@ class UserProfileDialog(
                         cid = 0L
                     )
                 }
-                videosAdapter.submitList(cards, append)
-                updateAdaptiveSize()
-                if (!append && videosAdapter.itemCount == 0 && activeTab == Tab.VIDEOS) {
-                    showEmpty("暂无投稿视频")
-                } else if (!append && !isSelf && !didAutoLocateVideo && cards.isNotEmpty() && activeTab == Tab.VIDEOS) {
-                    didAutoLocateVideo = true
-                    val targetIdx = cards.indexOfFirst {
-                        (currentBvid.isNotEmpty() && it.bvid == currentBvid) ||
-                            (currentAid > 0L && it.aid == currentAid)
-                    }.coerceAtLeast(0)
-                    videosRecycler.scrollToPosition(targetIdx)
-                    videosRecycler.post {
-                        videosRecycler.findViewHolderForAdapterPosition(targetIdx)?.itemView?.requestFocus()
-                            ?: videosRecycler.getChildAt(0)?.requestFocus()
-                        maybeLoadMoreVideos()
-                    }
-                } else if (activeTab == Tab.VIDEOS) {
-                    videosRecycler.post { maybeLoadMoreVideos() }
-                }
+                val startIdx = if (append) videosAdapter.itemCount else 0
+                handleVideosPageLoaded(startIdx, cards, append)
                 return@launch
             }
 
@@ -1211,11 +1367,8 @@ class UserProfileDialog(
                         val cards = data.archives.orEmpty().map { v ->
                             MediaCardMapper.fromVideo(v, fallbackUpName = displayName)
                         }
-                        videosAdapter.submitList(cards, append)
-                        updateAdaptiveSize()
-                        if (!append && videosAdapter.itemCount == 0 && activeTab == Tab.VIDEOS) {
-                            showEmpty("暂无投稿视频")
-                        }
+                        val startIdx = if (append) videosAdapter.itemCount else 0
+                        handleVideosPageLoaded(startIdx, cards, append)
                     }
 
                     override fun onFailure(th: Throwable?) {
@@ -1232,6 +1385,84 @@ class UserProfileDialog(
                     }
                 }
             )
+        }
+    }
+
+    private fun handleVideosPageLoaded(
+        startIdx: Int,
+        cards: List<MediaCardItem>,
+        append: Boolean
+    ) {
+        videosAdapter.submitList(cards, append)
+        updateAdaptiveSize()
+        if (!append && videosAdapter.itemCount == 0 && activeTab == Tab.VIDEOS) {
+            showEmpty("暂无投稿视频")
+            return
+        }
+        if (activeTab != Tab.VIDEOS) return
+
+        if (pendingAutoLocate && !userNavigatedVideos) {
+            val localIdx = cards.indexOfFirst {
+                (currentBvid.isNotEmpty() && it.bvid == currentBvid) ||
+                    (currentAid > 0L && it.aid == currentAid)
+            }
+            if (localIdx >= 0) {
+                val targetIdx = startIdx + localIdx
+                pendingAutoLocate = false
+                didAutoLocateVideo = true
+                val gen = ++autoLocateGeneration
+                scrollRecyclerToCenter(videosRecycler, targetIdx)
+                focusRecyclerPositionAfterLayout(
+                    rv = videosRecycler,
+                    targetPos = targetIdx,
+                    attempt = 0,
+                    expectedAutoLocateGen = gen,
+                    onFocused = { maybeLoadMoreVideos() }
+                )
+                return
+            }
+            // Not in this page yet: auto-fetch next page up to MAX_AUTO_LOCATE_PAGES unless user navigates
+            if (videosHasMore && videosPage < MAX_AUTO_LOCATE_PAGES) {
+                if (!append && videosAdapter.itemCount > 0) {
+                    val gen = ++autoLocateGeneration
+                    focusRecyclerPositionAfterLayout(
+                        rv = videosRecycler,
+                        targetPos = 0,
+                        attempt = 0,
+                        expectedAutoLocateGen = gen
+                    )
+                }
+                videosPage++
+                loadVideos(append = true)
+                return
+            }
+            pendingAutoLocate = false
+            didAutoLocateVideo = true
+            if (!append && videosAdapter.itemCount > 0) {
+                val gen = ++autoLocateGeneration
+                focusRecyclerPositionAfterLayout(
+                    rv = videosRecycler,
+                    targetPos = 0,
+                    attempt = 0,
+                    expectedAutoLocateGen = gen,
+                    onFocused = { maybeLoadMoreVideos() }
+                )
+            }
+            return
+        }
+
+        if (!append && !isSelf && !didAutoLocateVideo && cards.isNotEmpty()) {
+            didAutoLocateVideo = true
+            val gen = ++autoLocateGeneration
+            focusRecyclerPositionAfterLayout(
+                rv = videosRecycler,
+                targetPos = 0,
+                attempt = 0,
+                expectedAutoLocateGen = gen,
+                onFocused = { maybeLoadMoreVideos() }
+            )
+        } else {
+            videosRecycler.post { maybeLoadMoreVideos() }
         }
     }
 
@@ -1425,5 +1656,9 @@ class UserProfileDialog(
                 Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    companion object {
+        private const val MAX_AUTO_LOCATE_PAGES = 6
     }
 }

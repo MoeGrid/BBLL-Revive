@@ -561,6 +561,7 @@ class VideoPlayerFragment : Fragment() {
             exoPlayer?.pause()
         }
         var switchedVideo = false
+        val isSameVideoOwner = targetMid == currentUpMid || currentStaff.any { it.mid == targetMid }
         val dialog = UserProfileDialog(
             context = requireContext(),
             networkManager = networkManager,
@@ -570,8 +571,8 @@ class VideoPlayerFragment : Fragment() {
             initialName = targetName,
             initialFace = targetFace,
             isSelf = false,
-            currentBvid = if (targetMid == currentUpMid) currentBvid else "",
-            currentAid = if (targetMid == currentUpMid) currentAid else 0L,
+            currentBvid = if (isSameVideoOwner) currentBvid else "",
+            currentAid = if (isSameVideoOwner) currentAid else 0L,
             onSelectVideo = { item ->
                 switchedVideo = true
                 (activity as? tv.bbll.revive.ui.MainActivity)?.let { act ->
