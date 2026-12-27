@@ -15,6 +15,28 @@ if [[ ! -x "$GRADLE_BIN" ]]; then
   GRADLE_BIN="$REPO_DIR/gradlew"
 fi
 
+echo "==> Running static hygiene checks..."
+SRC_DIR="$REPO_DIR/app/src/main/java"
+if grep -rn "GlobalScope" "$SRC_DIR"; then
+  echo "ERROR: GlobalScope is forbidden; use a lifecycle/dialog-bound CoroutineScope." >&2
+  exit 1
+fi
+if grep -rn --include="*.kt" "org\.json\." "$SRC_DIR"; then
+  echo "ERROR: Use reflection-free Gson (JsonParser/JsonObject) instead of org.json in Kotlin files." >&2
+  exit 1
+fi
+if grep -rn "PrefUtil\." "$SRC_DIR" \
+  | grep -v "AppPreferences\.kt:" \
+  | grep -v "AppState\.kt:" \
+  | grep -v "NetworkManager\.java:"; then
+  echo "ERROR: Route preferences through AppPreferences instead of calling PrefUtil directly." >&2
+  exit 1
+fi
+if grep -rn "\.printStackTrace()" "$SRC_DIR"; then
+  echo "ERROR: Route exceptions through AppLog.w/e instead of bare printStackTrace()." >&2
+  exit 1
+fi
+
 echo "==> Running offline unit tests and Release R8 build..."
 "$GRADLE_BIN" -p "$REPO_DIR" testDebugUnitTest assembleRelease --offline
 
