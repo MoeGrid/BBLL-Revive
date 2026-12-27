@@ -41,8 +41,11 @@ class VideoFeedFragment : Fragment() {
     private var feedType: FeedType = FeedType.RECOMMEND
     private var zoneRid: Int = 0
     private var page = 1
+    private var historyViewAt = 0L
+    private var hasMore = true
     private var loading = false
     private var loadGeneration = 0
+    private val seenHistoryKeys = HashSet<String>()
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -70,7 +73,7 @@ class VideoFeedFragment : Fragment() {
         recyclerView.setHasFixedSize(true)
         recyclerView.setItemViewCacheSize(16)
         (recyclerView as? tv.bbll.revive.ui.view.GridFocusRecyclerView)?.onRequestLoadMore = {
-            if (!loading && supportsPagination()) {
+            if (!loading && hasMore && supportsPagination()) {
                 page++
                 loadData(append = true)
             }
@@ -99,7 +102,7 @@ class VideoFeedFragment : Fragment() {
 
         recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                if (dy > 0 && !loading) {
+                if (dy > 0 && !loading && hasMore) {
                     val last = grid.findLastVisibleItemPosition()
                     if (last >= adapter.itemCount - 8 && supportsPagination()) {
                         page++
@@ -123,6 +126,9 @@ class VideoFeedFragment : Fragment() {
         loadGeneration++
         loading = false
         page = 1
+        historyViewAt = 0L
+        hasMore = true
+        seenHistoryKeys.clear()
         tv.bbll.revive.ui.view.RefreshSpinnerOverlay.show(view)
         (recyclerView as? tv.bbll.revive.ui.view.GridFocusRecyclerView)?.lastAdapterPos = 0
         recyclerView.scrollToPosition(0)
@@ -138,6 +144,7 @@ class VideoFeedFragment : Fragment() {
     private fun supportsPagination(): Boolean =
         feedType == FeedType.RECOMMEND || feedType == FeedType.HOT ||
             feedType == FeedType.BANGUMI || feedType == FeedType.CINEMA ||
+            feedType == FeedType.HISTORY || feedType == FeedType.FAVORITE ||
             feedType == FeedType.FOLLOWING_BANGUMI || feedType == FeedType.FOLLOWING_CINEMA
 
     private fun loadData(append: Boolean) {
@@ -203,40 +210,68 @@ class VideoFeedFragment : Fragment() {
                 override fun onFailure(th: Throwable?) = onFailed(th)
             })
 
-            FeedType.HISTORY -> networkManager.getHistory(0L, 30, object : NetResultCallback<BaseResponse<HistoryListResponse>> {
-                override fun onResponse(response: BaseResponse<HistoryListResponse>?) {
-                    onLoaded(response?.data?.list.orEmpty().map { MediaCardMapper.fromHistory(it) }, false)
-                }
+            FeedType.HISTORY -> {
+                val requestViewAt = if (append) historyViewAt else 0L
+                if (!append) seenHistoryKeys.clear()
+                networkManager.getHistory(requestViewAt, 30, object : NetResultCallback<BaseResponse<HistoryListResponse>> {
+                    override fun onResponse(response: BaseResponse<HistoryListResponse>?) {
+                        if (gen != loadGeneration) return
+                        val data = response?.data
+                        val rawList = data?.list.orEmpty()
+                        val nextViewAt = data?.cursor?.view_at ?: 0L
+                        hasMore = rawList.isNotEmpty() && nextViewAt > 0L && (!append || nextViewAt < requestViewAt)
+                        if (nextViewAt > 0L) {
+                            historyViewAt = nextViewAt
+                        }
+                        val cards = rawList.map { MediaCardMapper.fromHistory(it) }
+                            .filter { card ->
+                                val key = card.extraId.ifEmpty { card.bvid.ifEmpty { "aid:${card.aid}:${card.roomId}" } }
+                                seenHistoryKeys.add(key)
+                            }
+                        onLoaded(cards, append)
+                    }
 
-                override fun onFailure(th: Throwable?) = onFailed(th)
-            })
+                    override fun onFailure(th: Throwable?) = onFailed(th)
+                })
+            }
 
             FeedType.FAVORITE -> {
                 if (appState.userMid <= 0L) {
                     loading = false
                     return
                 }
-                networkManager.getFavoriteFolders(appState.userMid, object : NetResultCallback<BaseResponse<FavoriteFoldersWrapper>> {
-                    override fun onResponse(response: BaseResponse<FavoriteFoldersWrapper>?) {
-                        if (gen != loadGeneration) return
-                        if (!isAdded) { loading = false; return }
-                        val firstFolder = response?.data?.list?.firstOrNull()
-                        if (firstFolder == null) {
-                            onLoaded(emptyList(), false)
-                            return
+                fun loadFavoritePage(folderId: Long) {
+                    networkManager.getFavoriteFolderDetail(folderId, page, 20, object : NetResultCallback<BaseResponse<FavoriteFolderDetailWrapper>> {
+                        override fun onResponse(detailResp: BaseResponse<FavoriteFolderDetailWrapper>?) {
+                            val medias = detailResp?.data?.medias.orEmpty()
+                            hasMore = medias.size >= 20
+                            onLoaded(medias.map { MediaCardMapper.fromFavorite(it) }, append)
                         }
-                        appState.defaultFavoriteId = firstFolder.id
-                        networkManager.getFavoriteFolderDetail(firstFolder.id, page, 20, object : NetResultCallback<BaseResponse<FavoriteFolderDetailWrapper>> {
-                            override fun onResponse(detailResp: BaseResponse<FavoriteFolderDetailWrapper>?) {
-                                onLoaded(detailResp?.data?.medias.orEmpty().map { MediaCardMapper.fromFavorite(it) }, append)
+
+                        override fun onFailure(th: Throwable?) = onFailed(th)
+                    })
+                }
+                val cachedFolderId = appState.defaultFavoriteId
+                if (append && cachedFolderId > 0L) {
+                    loadFavoritePage(cachedFolderId)
+                } else {
+                    networkManager.getFavoriteFolders(appState.userMid, object : NetResultCallback<BaseResponse<FavoriteFoldersWrapper>> {
+                        override fun onResponse(response: BaseResponse<FavoriteFoldersWrapper>?) {
+                            if (gen != loadGeneration) return
+                            if (!isAdded) { loading = false; return }
+                            val firstFolder = response?.data?.list?.firstOrNull()
+                            if (firstFolder == null) {
+                                hasMore = false
+                                onLoaded(emptyList(), false)
+                                return
                             }
+                            appState.defaultFavoriteId = firstFolder.id
+                            loadFavoritePage(firstFolder.id)
+                        }
 
-                            override fun onFailure(th: Throwable?) = onFailed(th)
-                        })
-                    }
-
-                    override fun onFailure(th: Throwable?) = onFailed(th)
-                })
+                        override fun onFailure(th: Throwable?) = onFailed(th)
+                    })
+                }
             }
 
             FeedType.FOLLOWING_BANGUMI -> networkManager.getMyFollowingSeries(1, page, 20, appState.userMid, object : NetResultCallback<BaseResponse<MyFollowingResponseWrapper>> {
