@@ -23,14 +23,11 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy
 import tv.bbll.revive.R
 import tv.bbll.revive.model.lane.LaneItemModel
 import tv.bbll.revive.model.series.AllSeriesFilterModel
-import tv.bbll.revive.model.series.EpisodesDetailModel
 import tv.bbll.revive.model.series.SeriesTypeEnum
 import tv.bbll.revive.network.NetResultCallback
 import tv.bbll.revive.network.NetworkManager
-import tv.bbll.revive.network.response.Base2Response
 import tv.bbll.revive.network.response.BaseResponse
 import tv.bbll.revive.network.response.GetAllSeriesWrapper
-import tv.bbll.revive.ui.MainActivity
 import tv.bbll.revive.ui.dialog.TvDialogs
 import tv.bbll.revive.ui.view.RefreshSpinnerOverlay
 import tv.bbll.revive.util.ImageUrlUtils
@@ -249,41 +246,13 @@ class AllSeriesFragment : Fragment() {
     }
 
     private fun openSeriesItem(item: LaneItemModel) {
-        val act = activity as? MainActivity ?: return
-        val sid = item.season_id
-        val title = item.title.orEmpty()
-        if (sid > 0L) {
-            networkManager.getVideoEpisodes(sid, null, object : NetResultCallback<Base2Response<EpisodesDetailModel>> {
-                override fun onResponse(response: Base2Response<EpisodesDetailModel>?) {
-                    if (!isAdded) return
-                    val firstEp = response?.result?.episodes?.firstOrNull()
-                    if (firstEp != null) {
-                        act.openVideoPlayer(
-                            firstEp.bvid.orEmpty(),
-                            firstEp.aid,
-                            firstEp.cid,
-                            "$title ${firstEp.long_title.orEmpty()}".trim(),
-                            title
-                        )
-                    } else if (item.oid > 0L) {
-                        act.openVideoPlayer("", item.oid, 0L, title, "")
-                    } else {
-                        Toast.makeText(requireContext(), "暂无可播放剧集", Toast.LENGTH_SHORT).show()
-                    }
-                }
-
-                override fun onFailure(th: Throwable?) {
-                    if (!isAdded) return
-                    if (item.oid > 0L) {
-                        act.openVideoPlayer("", item.oid, 0L, title, "")
-                    } else {
-                        Toast.makeText(requireContext(), "获取剧集详情失败", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            })
-        } else if (item.oid > 0L) {
-            act.openVideoPlayer("", item.oid, 0L, title, "")
-        }
+        PgcEpisodeLauncher.openSeasonOrAid(
+            fragment = this,
+            networkManager = networkManager,
+            seasonId = item.season_id,
+            fallbackAid = item.oid,
+            title = item.title.orEmpty()
+        )
     }
 
     private fun buildFiltersForType(type: Int): List<AllSeriesFilterModel> =

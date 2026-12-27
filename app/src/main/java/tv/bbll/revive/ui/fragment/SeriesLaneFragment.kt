@@ -21,13 +21,11 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import tv.bbll.revive.R
 import tv.bbll.revive.model.lane.LaneInfoModel
-import tv.bbll.revive.model.series.EpisodesDetailModel
 import tv.bbll.revive.model.series.SeriesTypeEnum
 import tv.bbll.revive.model.series.timeline.SeriesTimeLineModel
 import tv.bbll.revive.model.series.timeline.TimeLineADayModel
 import tv.bbll.revive.network.NetResultCallback
 import tv.bbll.revive.network.NetworkManager
-import tv.bbll.revive.network.response.Base2Response
 import tv.bbll.revive.network.response.BaseResponse
 import tv.bbll.revive.network.response.GetLaneWrapper
 import tv.bbll.revive.network.response.GetTimeLineWrapper
@@ -290,39 +288,13 @@ class SeriesLaneFragment : Fragment() {
     }
 
     private fun openSeriesCard(card: PosterCard) {
-        val act = activity as? MainActivity ?: return
-        if (card.seasonId > 0L) {
-            networkManager.getVideoEpisodes(card.seasonId, null, object : NetResultCallback<Base2Response<EpisodesDetailModel>> {
-                override fun onResponse(response: Base2Response<EpisodesDetailModel>?) {
-                    if (!isAdded) return
-                    val firstEp = response?.result?.episodes?.firstOrNull()
-                    if (firstEp != null) {
-                        act.openVideoPlayer(
-                            firstEp.bvid.orEmpty(),
-                            firstEp.aid,
-                            firstEp.cid,
-                            "${card.title} ${firstEp.long_title.orEmpty()}".trim(),
-                            card.title
-                        )
-                    } else if (card.aid > 0L) {
-                        act.openVideoPlayer("", card.aid, 0L, card.title, "")
-                    } else {
-                        Toast.makeText(requireContext(), "暂无可播放剧集", Toast.LENGTH_SHORT).show()
-                    }
-                }
-
-                override fun onFailure(th: Throwable?) {
-                    if (!isAdded) return
-                    if (card.aid > 0L) {
-                        act.openVideoPlayer("", card.aid, 0L, card.title, "")
-                    } else {
-                        Toast.makeText(requireContext(), "获取剧集详情失败", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            })
-        } else if (card.aid > 0L) {
-            act.openVideoPlayer("", card.aid, 0L, card.title, "")
-        }
+        PgcEpisodeLauncher.openSeasonOrAid(
+            fragment = this,
+            networkManager = networkManager,
+            seasonId = card.seasonId,
+            fallbackAid = card.aid,
+            title = card.title
+        )
     }
 
     private class LaneListAdapter(
