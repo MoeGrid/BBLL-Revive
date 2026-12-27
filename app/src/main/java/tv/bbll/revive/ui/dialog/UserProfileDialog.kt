@@ -1014,76 +1014,281 @@ class UserProfileDialog(
     }
 
     private fun openVideoDateFilterDialog(dp: Float, focusColor: Int, activeColor: Int) {
-        val hasFilter = filterStart != null || filterEnd != null
-        val menuOptions = mutableListOf(
-            "起始时间：${VideoDateFilter.formatStartBound(filterStart)}",
-            "结束时间：${VideoDateFilter.formatEndBound(filterEnd)}"
-        )
-        if (hasFilter) {
-            menuOptions.add("重置为全部时间")
-        }
-        TvDialogs.showOptionList(
-            context = context,
-            title = "按起止时间筛选投稿",
-            options = menuOptions,
-            currentIndex = 0
-        ) { idx ->
-            when (idx) {
-                0 -> openDateBoundPicker(isEndBound = false, dp = dp, focusColor = focusColor, activeColor = activeColor)
-                1 -> openDateBoundPicker(isEndBound = true, dp = dp, focusColor = focusColor, activeColor = activeColor)
-                2 -> applyVideoDateRange(null, null, dp, focusColor, activeColor)
-            }
-        }
-    }
-
-    private fun openDateBoundPicker(
-        isEndBound: Boolean,
-        dp: Float,
-        focusColor: Int,
-        activeColor: Int
-    ) {
         val timestamps = allLoadedVideos.map { it.pubTimestampSec }
-        val currentBound = if (isEndBound) filterEnd else filterStart
-        val yearOptions = VideoDateFilter.buildYearOptions(timestamps, videosHasMore, isEndBound = isEndBound)
-        val curYearIdx = yearOptions.indexOfFirst { it.year == currentBound?.year }.coerceAtLeast(0)
-        val titlePrefix = if (isEndBound) "结束时间" else "起始时间"
-        TvDialogs.showOptionList(
+        var draftStartYear: Int? = filterStart?.year
+        var draftStartMonth: Int? = filterStart?.month
+        var draftEndYear: Int? = filterEnd?.year
+        var draftEndMonth: Int? = filterEnd?.month
+
+        val dialog = TvDialogs.createDialog(context)
+        val panel = TvDialogs.createPanel(
             context = context,
-            title = "$titlePrefix · 选择年份",
-            options = yearOptions.map { it.label },
-            currentIndex = curYearIdx
-        ) { yIdx ->
-            val chosenYear = yearOptions.getOrNull(yIdx)?.year
-            if (chosenYear == null) {
-                val nextStart = if (isEndBound) filterStart else null
-                val nextEnd = if (isEndBound) null else filterEnd
-                applyVideoDateRange(nextStart, nextEnd, dp, focusColor, activeColor)
-                return@showOptionList
+            cornerRadiusDp = 14f,
+            bgColor = Color.parseColor("#F51E212B"),
+            strokeColor = Color.parseColor("#33FFFFFF"),
+            strokeWidthDp = 1f,
+            padHDp = 24f,
+            padVDp = 20f
+        )
+
+        panel.addView(TextView(context).apply {
+            text = "按起止时间筛选投稿"
+            textSize = 20f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (6f * dp).toInt() }
+        })
+
+        val previewTv = TextView(context).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#FFB8C0D4"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (16f * dp).toInt() }
+        }
+        panel.addView(previewTv)
+
+        fun applyChipBg(chip: TextView) {
+            val bgColor = when {
+                !chip.isEnabled -> Color.parseColor("#14FFFFFF")
+                chip.hasFocus() -> focusColor
+                else -> Color.parseColor("#2AFFFFFF")
             }
-            val monthOptions = VideoDateFilter.buildMonthOptions(
-                year = chosenYear,
-                loadedTimestamps = timestamps,
-                hasMore = videosHasMore,
-                isEndBound = isEndBound
-            )
-            val curMonthIdx = if (currentBound?.year == chosenYear) {
-                monthOptions.indexOfFirst { it.month == currentBound.month }.coerceAtLeast(0)
-            } else {
-                0
-            }
-            TvDialogs.showOptionList(
-                context = context,
-                title = "$titlePrefix · ${chosenYear}年（可选月份）",
-                options = monthOptions.map { it.label },
-                currentIndex = curMonthIdx
-            ) { mIdx ->
-                val chosenMonth = monthOptions.getOrNull(mIdx)?.month
-                val newBound = VideoDateFilter.DateBound(chosenYear, chosenMonth)
-                val nextStart = if (isEndBound) filterStart else newBound
-                val nextEnd = if (isEndBound) newBound else filterEnd
-                applyVideoDateRange(nextStart, nextEnd, dp, focusColor, activeColor)
+            chip.background = GradientDrawable().apply {
+                setColor(bgColor)
+                cornerRadius = 10f * dp
             }
         }
+
+        fun makeFieldChip(onClick: () -> Unit): TextView = TextView(context).apply {
+            id = View.generateViewId()
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isClickable = true
+            setPadding((16f * dp).toInt(), (10f * dp).toInt(), (16f * dp).toInt(), (10f * dp).toInt())
+            applyChipBg(this)
+            setOnFocusChangeListener { v, _ -> applyChipBg(v as TextView) }
+            setOnClickListener { onClick() }
+        }
+
+        fun setChipEnabled(chip: TextView, enabled: Boolean) {
+            chip.isEnabled = enabled
+            chip.isFocusable = enabled
+            chip.isClickable = enabled
+            chip.setTextColor(if (enabled) Color.WHITE else Color.parseColor("#66FFFFFF"))
+            applyChipBg(chip)
+        }
+
+        lateinit var startYearBtn: TextView
+        lateinit var startMonthBtn: TextView
+        lateinit var endYearBtn: TextView
+        lateinit var endMonthBtn: TextView
+        lateinit var confirmBtn: TextView
+        lateinit var resetBtn: TextView
+        lateinit var cancelBtn: TextView
+
+        fun updateDraftUi() {
+            val sBound = draftStartYear?.let { VideoDateFilter.DateBound(it, draftStartMonth) }
+            val eBound = draftEndYear?.let { VideoDateFilter.DateBound(it, draftEndMonth) }
+
+            startYearBtn.text = if (draftStartYear == null) "不限 ▾" else "${draftStartYear}年 ▾"
+            if (draftStartYear == null) {
+                startMonthBtn.text = "--"
+                setChipEnabled(startMonthBtn, false)
+            } else {
+                startMonthBtn.text = if (draftStartMonth == null) "1月1日 (默认) ▾" else "${draftStartMonth}月 ▾"
+                setChipEnabled(startMonthBtn, true)
+            }
+
+            endYearBtn.text = if (draftEndYear == null) "现在 ▾" else "${draftEndYear}年 ▾"
+            if (draftEndYear == null) {
+                endMonthBtn.text = "--"
+                setChipEnabled(endMonthBtn, false)
+            } else {
+                endMonthBtn.text = if (draftEndMonth == null) "12月31日 (默认) ▾" else "${draftEndMonth}月 ▾"
+                setChipEnabled(endMonthBtn, true)
+            }
+
+            val (normS, normE) = VideoDateFilter.normalizeBounds(sBound, eBound)
+            previewTv.text = if (normS == null && normE == null) {
+                "当前范围：全部时间（不筛选）"
+            } else {
+                "当前范围：${VideoDateFilter.formatStartBound(normS)}  ～  ${VideoDateFilter.formatEndBound(normE)}"
+            }
+
+            // Explicit 2D focus links
+            startYearBtn.nextFocusRightId = if (startMonthBtn.isEnabled) startMonthBtn.id else startYearBtn.id
+            startYearBtn.nextFocusDownId = endYearBtn.id
+            startMonthBtn.nextFocusLeftId = startYearBtn.id
+            startMonthBtn.nextFocusDownId = if (endMonthBtn.isEnabled) endMonthBtn.id else endYearBtn.id
+
+            endYearBtn.nextFocusUpId = startYearBtn.id
+            endYearBtn.nextFocusRightId = if (endMonthBtn.isEnabled) endMonthBtn.id else endYearBtn.id
+            endYearBtn.nextFocusDownId = confirmBtn.id
+            endMonthBtn.nextFocusUpId = if (startMonthBtn.isEnabled) startMonthBtn.id else startYearBtn.id
+            endMonthBtn.nextFocusLeftId = endYearBtn.id
+            endMonthBtn.nextFocusDownId = resetBtn.id
+
+            confirmBtn.nextFocusUpId = endYearBtn.id
+            resetBtn.nextFocusUpId = if (endMonthBtn.isEnabled) endMonthBtn.id else endYearBtn.id
+            cancelBtn.nextFocusUpId = if (endMonthBtn.isEnabled) endMonthBtn.id else endYearBtn.id
+        }
+
+        fun buildBoundRow(label: String, yearBtn: TextView, monthBtn: TextView): LinearLayout =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (12f * dp).toInt() }
+
+                addView(TextView(context).apply {
+                    text = label
+                    textSize = 15f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#E6FFFFFF"))
+                    layoutParams = LinearLayout.LayoutParams((86f * dp).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+                })
+                yearBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (10f * dp).toInt()
+                }
+                monthBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addView(yearBtn)
+                addView(monthBtn)
+            }
+
+        startYearBtn = makeFieldChip {
+            val yearOpts = VideoDateFilter.buildYearOptions(timestamps, videosHasMore, isEndBound = false)
+            val curIdx = yearOpts.indexOfFirst { it.year == draftStartYear }.coerceAtLeast(0)
+            TvDialogs.showOptionList(context, "起始年份", yearOpts.map { it.label }, curIdx) { idx ->
+                val chosen = yearOpts.getOrNull(idx)?.year
+                draftStartYear = chosen
+                if (chosen == null) draftStartMonth = null
+                updateDraftUi()
+                startYearBtn.requestFocus()
+            }
+        }
+        startMonthBtn = makeFieldChip {
+            val y = draftStartYear ?: return@makeFieldChip
+            val monthOpts = VideoDateFilter.buildMonthOptions(y, timestamps, videosHasMore, isEndBound = false)
+            val curIdx = monthOpts.indexOfFirst { it.month == draftStartMonth }.coerceAtLeast(0)
+            TvDialogs.showOptionList(context, "起始月份 · ${y}年", monthOpts.map { it.label }, curIdx) { idx ->
+                draftStartMonth = monthOpts.getOrNull(idx)?.month
+                updateDraftUi()
+                startMonthBtn.requestFocus()
+            }
+        }
+        endYearBtn = makeFieldChip {
+            val yearOpts = VideoDateFilter.buildYearOptions(timestamps, videosHasMore, isEndBound = true)
+            val curIdx = yearOpts.indexOfFirst { it.year == draftEndYear }.coerceAtLeast(0)
+            TvDialogs.showOptionList(context, "结束年份", yearOpts.map { it.label }, curIdx) { idx ->
+                val chosen = yearOpts.getOrNull(idx)?.year
+                draftEndYear = chosen
+                if (chosen == null) draftEndMonth = null
+                updateDraftUi()
+                endYearBtn.requestFocus()
+            }
+        }
+        endMonthBtn = makeFieldChip {
+            val y = draftEndYear ?: return@makeFieldChip
+            val monthOpts = VideoDateFilter.buildMonthOptions(y, timestamps, videosHasMore, isEndBound = true)
+            val curIdx = monthOpts.indexOfFirst { it.month == draftEndMonth }.coerceAtLeast(0)
+            TvDialogs.showOptionList(context, "结束月份 · ${y}年", monthOpts.map { it.label }, curIdx) { idx ->
+                draftEndMonth = monthOpts.getOrNull(idx)?.month
+                updateDraftUi()
+                endMonthBtn.requestFocus()
+            }
+        }
+
+        panel.addView(buildBoundRow("起始时间", startYearBtn, startMonthBtn))
+        panel.addView(buildBoundRow("结束时间", endYearBtn, endMonthBtn))
+
+        val actionsRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (10f * dp).toInt() }
+        }
+
+        confirmBtn = TvDialogs.makeActionButton(
+            context = context,
+            label = "确认筛选",
+            normalColor = activeColor,
+            focusColor = focusColor,
+            padHDp = 20f,
+            padVDp = 10f,
+            textSp = 15f
+        ) {
+            val sBound = draftStartYear?.let { VideoDateFilter.DateBound(it, draftStartMonth) }
+            val eBound = draftEndYear?.let { VideoDateFilter.DateBound(it, draftEndMonth) }
+            dialog.dismiss()
+            applyVideoDateRange(sBound, eBound, dp, focusColor, activeColor)
+        }.apply {
+            id = View.generateViewId()
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = (10f * dp).toInt() }
+        }
+
+        resetBtn = TvDialogs.makeActionButton(
+            context = context,
+            label = "重置全部",
+            normalColor = Color.parseColor("#33FFFFFF"),
+            focusColor = focusColor,
+            padHDp = 18f,
+            padVDp = 10f,
+            textSp = 15f
+        ) {
+            dialog.dismiss()
+            applyVideoDateRange(null, null, dp, focusColor, activeColor)
+        }.apply {
+            id = View.generateViewId()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = (10f * dp).toInt() }
+        }
+
+        cancelBtn = TvDialogs.makeActionButton(
+            context = context,
+            label = "取消",
+            normalColor = Color.parseColor("#26FFFFFF"),
+            focusColor = focusColor,
+            padHDp = 18f,
+            padVDp = 10f,
+            textSp = 15f
+        ) {
+            dialog.dismiss()
+        }.apply {
+            id = View.generateViewId()
+        }
+
+        confirmBtn.nextFocusRightId = resetBtn.id
+        resetBtn.nextFocusLeftId = confirmBtn.id
+        resetBtn.nextFocusRightId = cancelBtn.id
+        cancelBtn.nextFocusLeftId = resetBtn.id
+
+        actionsRow.addView(confirmBtn)
+        actionsRow.addView(resetBtn)
+        actionsRow.addView(cancelBtn)
+        panel.addView(actionsRow)
+
+        updateDraftUi()
+        TvDialogs.showWithWidthRatio(dialog, panel, widthRatio = 0.56f, minWidthDp = 500f)
+        startYearBtn.post { startYearBtn.requestFocus() }
     }
 
     private fun applyVideoDateRange(
