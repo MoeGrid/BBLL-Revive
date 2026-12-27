@@ -103,7 +103,15 @@ class UserProfileDialog(
             activeRecyclerProvider = { currentActiveRecyclerView() },
             quickJumpRailProvider = { if (::quickJumpRail.isInitialized) quickJumpRail else null },
             onReleaseFocusToTop = { releaseListFocusToTop() },
+            onInterceptTopEdgeUp = {
+                activeTab == Tab.VIDEOS && ::videosTab.isInitialized && videosTab.handleTopEdgeUp()
+            },
             onTriggerLoadMore = { triggerLoadMoreForActiveTab() },
+            onTriggerLoadNewer = {
+                if (activeTab == Tab.VIDEOS && ::videosTab.isInitialized) {
+                    videosTab.maybeLoadNewer()
+                }
+            },
             onUpdateQuickJumpRail = { updateQuickJumpRail() },
             onUserDpadInteraction = {
                 if (activeTab == Tab.VIDEOS && ::videosTab.isInitialized) {
@@ -489,7 +497,13 @@ class UserProfileDialog(
                 focusCoordinator.lastFocusedInActiveList = false
                 releaseListFocusToTop()
             },
-            onJumpTop = { focusCoordinator.jumpActiveListToEdge(toBottom = false) },
+            onJumpTop = {
+                if (activeTab == Tab.VIDEOS && videosTab.hasMoreNewer) {
+                    videosTab.jumpToLatestPage()
+                } else {
+                    focusCoordinator.jumpActiveListToEdge(toBottom = false)
+                }
+            },
             onJumpBottom = { focusCoordinator.jumpActiveListToEdge(toBottom = true) }
         )
         contentRow.addView(quickJumpRail.rootView)
@@ -498,12 +512,28 @@ class UserProfileDialog(
 
     private fun updateQuickJumpRail() {
         if (!::quickJumpRail.isInitialized) return
-        val (count, hasMore) = when (activeTab) {
-            Tab.VIDEOS -> videosTab.itemCount to videosTab.hasMore
-            Tab.DYNAMICS -> dynamicsTab.itemCount to dynamicsTab.hasMore
-            Tab.COLLECTIONS -> collectionsTab.activeItemCountAndHasMore
+        when (activeTab) {
+            Tab.VIDEOS -> quickJumpRail.update(
+                currentAdapterPos = focusCoordinator.lastListAdapterPos,
+                count = videosTab.itemCount,
+                hasMore = videosTab.hasMore,
+                baseOffset = videosTab.loadedBaseOffset,
+                totalCount = if (videosTab.filterStart == null && videosTab.filterEnd == null) {
+                    videosTab.totalVideosCount
+                } else {
+                    0
+                }
+            )
+            Tab.DYNAMICS -> quickJumpRail.update(
+                focusCoordinator.lastListAdapterPos,
+                dynamicsTab.itemCount,
+                dynamicsTab.hasMore
+            )
+            Tab.COLLECTIONS -> {
+                val (count, hasMore) = collectionsTab.activeItemCountAndHasMore
+                quickJumpRail.update(focusCoordinator.lastListAdapterPos, count, hasMore)
+            }
         }
-        quickJumpRail.update(focusCoordinator.lastListAdapterPos, count, hasMore)
     }
 
     private fun currentActiveRecyclerView(): GridFocusRecyclerView? {

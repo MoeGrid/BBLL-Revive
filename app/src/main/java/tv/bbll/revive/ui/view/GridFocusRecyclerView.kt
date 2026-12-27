@@ -24,6 +24,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
 ) : RecyclerView(context, attrs, defStyleAttr) {
 
     var onRequestLoadMore: (() -> Unit)? = null
+    var onRequestLoadNewer: (() -> Unit)? = null
     var trapLeftEdge: Boolean = false
     var onTopEdgeEscape: (() -> Unit)? = null
     var onRightEdgeFocusSearch: ((currentPos: Int) -> View?)? = null
@@ -112,6 +113,9 @@ class GridFocusRecyclerView @JvmOverloads constructor(
             }
 
             KeyEvent.KEYCODE_DPAD_UP -> {
+                if (currentPos < span * 3) {
+                    onRequestLoadNewer?.invoke()
+                }
                 if (currentPos < span) {
                     if (event.repeatCount > 0) return true
                     val escape = onTopEdgeEscape

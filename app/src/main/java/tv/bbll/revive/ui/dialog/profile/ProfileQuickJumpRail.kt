@@ -114,14 +114,22 @@ class ProfileQuickJumpRail(
         btnJumpHeader.nextFocusUpId = targetViewId
     }
 
-    fun update(currentAdapterPos: Int, count: Int, hasMore: Boolean) {
+    fun update(
+        currentAdapterPos: Int,
+        count: Int,
+        hasMore: Boolean,
+        baseOffset: Int = 0,
+        totalCount: Int = 0
+    ) {
         if (count <= 0) {
             rootView.visibility = View.GONE
             return
         }
         rootView.visibility = View.VISIBLE
-        val displayPos = (currentAdapterPos + 1).coerceIn(1, count)
-        posTv.text = "$displayPos/$count${if (hasMore) "+" else ""}"
+        val displayPos = baseOffset + (currentAdapterPos + 1).coerceIn(1, count)
+        val displayTotal = maxOf(totalCount, baseOffset + count)
+        val suffix = if (hasMore && totalCount <= 0) "+" else ""
+        posTv.text = "$displayPos/$displayTotal$suffix"
     }
 
     fun containsFocus(view: View?): Boolean {

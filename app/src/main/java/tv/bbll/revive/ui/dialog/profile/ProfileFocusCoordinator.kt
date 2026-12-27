@@ -17,7 +17,9 @@ class ProfileFocusCoordinator(
     private val activeRecyclerProvider: () -> GridFocusRecyclerView?,
     private val quickJumpRailProvider: () -> ProfileQuickJumpRail?,
     private val onReleaseFocusToTop: () -> Unit,
+    private val onInterceptTopEdgeUp: () -> Boolean = { false },
     private val onTriggerLoadMore: () -> Unit,
+    private val onTriggerLoadNewer: () -> Unit = {},
     private val onUpdateQuickJumpRail: () -> Unit,
     private val onUserDpadInteraction: () -> Unit
 ) {
@@ -101,9 +103,12 @@ class ProfileFocusCoordinator(
         rv.setItemViewCacheSize(12)
         rv.trapLeftEdge = true
         rv.onRequestLoadMore = { onTriggerLoadMore() }
+        rv.onRequestLoadNewer = { onTriggerLoadNewer() }
         rv.onTopEdgeEscape = {
-            lastFocusedInActiveList = false
-            onReleaseFocusToTop()
+            if (!onInterceptTopEdgeUp()) {
+                lastFocusedInActiveList = false
+                onReleaseFocusToTop()
+            }
         }
         rv.onRightEdgeFocusSearch = { currentPos ->
             val rail = quickJumpRailProvider()

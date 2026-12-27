@@ -60,6 +60,12 @@ class VideoGridAdapter(
         }
     }
 
+    fun prependList(newItems: List<MediaCardItem>) {
+        if (newItems.isEmpty()) return
+        items.addAll(0, newItems)
+        notifyItemRangeInserted(0, newItems.size)
+    }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.cell_video, parent, false)
         if (itemWidthPx > 0) {
