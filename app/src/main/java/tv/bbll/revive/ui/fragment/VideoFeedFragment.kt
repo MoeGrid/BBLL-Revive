@@ -42,6 +42,7 @@ class VideoFeedFragment : Fragment() {
     private var zoneRid: Int = 0
     private var page = 1
     private var loading = false
+    private var loadGeneration = 0
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -112,7 +113,9 @@ class VideoFeedFragment : Fragment() {
     }
 
     fun refresh() {
-        if (!isAdded || loading) return
+        if (!isAdded) return
+        loadGeneration++
+        loading = false
         page = 1
         tv.bbll.revive.ui.view.RefreshSpinnerOverlay.show(view)
         recyclerView.scrollToPosition(0)
@@ -132,11 +135,22 @@ class VideoFeedFragment : Fragment() {
 
     private fun loadData(append: Boolean) {
         loading = true
+        val gen = loadGeneration
+        fun onLoaded(cards: List<MediaCardItem>, doAppend: Boolean) {
+            if (gen != loadGeneration) return
+            loading = false
+            if (!isAdded) return
+            adapter.submitList(cards, doAppend)
+            animateListIn(doAppend)
+        }
+        fun onFailed(th: Throwable?) {
+            if (gen != loadGeneration) return
+            loading = false
+            showError(th)
+        }
         when (feedType) {
             FeedType.RECOMMEND -> networkManager.getRecommendVideos(page, 20, object : NetResultCallback<BaseResponse<RecommendListDataModel<VideoModel>>> {
                 override fun onResponse(response: BaseResponse<RecommendListDataModel<VideoModel>>?) {
-                    loading = false
-                    if (!isAdded) return
                     val list = response?.data?.item.orEmpty()
                         .filter { v ->
                             !v.title.isNullOrBlank() &&
@@ -144,89 +158,50 @@ class VideoFeedFragment : Fragment() {
                                 (!v.pic.isNullOrBlank() || !v.cover.isNullOrBlank())
                         }
                         .map { it.toCard() }
-                    adapter.submitList(list, append)
-                    animateListIn(append)
+                    onLoaded(list, append)
                 }
 
-                override fun onFailure(th: Throwable?) {
-                    loading = false
-                    showError(th)
-                }
+                override fun onFailure(th: Throwable?) = onFailed(th)
             })
 
             FeedType.HOT -> networkManager.getHotVideos(page, 20, object : NetResultCallback<BaseResponse<ListDataModel<VideoModel>>> {
                 override fun onResponse(response: BaseResponse<ListDataModel<VideoModel>>?) {
-                    loading = false
-                    if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { it.toCard() }
-                    adapter.submitList(list, append)
-                    animateListIn(append)
+                    onLoaded(response?.data?.list.orEmpty().map { it.toCard() }, append)
                 }
 
-                override fun onFailure(th: Throwable?) {
-                    loading = false
-                    showError(th)
-                }
+                override fun onFailure(th: Throwable?) = onFailed(th)
             })
 
             FeedType.BANGUMI -> networkManager.getAllSeries(1, page, emptyList(), object : NetResultCallback<BaseResponse<GetAllSeriesWrapper>> {
                 override fun onResponse(response: BaseResponse<GetAllSeriesWrapper>?) {
-                    loading = false
-                    if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { MediaCardMapper.fromLaneItem(it) }
-                    adapter.submitList(list, append)
-                    animateListIn(append)
+                    onLoaded(response?.data?.list.orEmpty().map { MediaCardMapper.fromLaneItem(it) }, append)
                 }
 
-                override fun onFailure(th: Throwable?) {
-                    loading = false
-                    showError(th)
-                }
+                override fun onFailure(th: Throwable?) = onFailed(th)
             })
 
             FeedType.CINEMA -> networkManager.getAllSeries(2, page, emptyList(), object : NetResultCallback<BaseResponse<GetAllSeriesWrapper>> {
                 override fun onResponse(response: BaseResponse<GetAllSeriesWrapper>?) {
-                    loading = false
-                    if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { MediaCardMapper.fromLaneItem(it) }
-                    adapter.submitList(list, append)
-                    animateListIn(append)
+                    onLoaded(response?.data?.list.orEmpty().map { MediaCardMapper.fromLaneItem(it) }, append)
                 }
 
-                override fun onFailure(th: Throwable?) {
-                    loading = false
-                    showError(th)
-                }
+                override fun onFailure(th: Throwable?) = onFailed(th)
             })
 
             FeedType.RANKING -> networkManager.getRanking(zoneRid, object : NetResultCallback<BaseResponse<ListDataModel<VideoModel>>> {
                 override fun onResponse(response: BaseResponse<ListDataModel<VideoModel>>?) {
-                    loading = false
-                    if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { it.toCard() }
-                    adapter.submitList(list, false)
-                    animateListIn(false)
+                    onLoaded(response?.data?.list.orEmpty().map { it.toCard() }, false)
                 }
 
-                override fun onFailure(th: Throwable?) {
-                    loading = false
-                    showError(th)
-                }
+                override fun onFailure(th: Throwable?) = onFailed(th)
             })
 
             FeedType.HISTORY -> networkManager.getHistory(0L, 30, object : NetResultCallback<BaseResponse<HistoryListResponse>> {
                 override fun onResponse(response: BaseResponse<HistoryListResponse>?) {
-                    loading = false
-                    if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { MediaCardMapper.fromHistory(it) }
-                    adapter.submitList(list, false)
-                    animateListIn(false)
+                    onLoaded(response?.data?.list.orEmpty().map { MediaCardMapper.fromHistory(it) }, false)
                 }
 
-                override fun onFailure(th: Throwable?) {
-                    loading = false
-                    showError(th)
-                }
+                override fun onFailure(th: Throwable?) = onFailed(th)
             })
 
             FeedType.FAVORITE -> {
@@ -236,80 +211,49 @@ class VideoFeedFragment : Fragment() {
                 }
                 networkManager.getFavoriteFolders(appState.userMid, object : NetResultCallback<BaseResponse<FavoriteFoldersWrapper>> {
                     override fun onResponse(response: BaseResponse<FavoriteFoldersWrapper>?) {
+                        if (gen != loadGeneration) return
                         if (!isAdded) { loading = false; return }
                         val firstFolder = response?.data?.list?.firstOrNull()
                         if (firstFolder == null) {
-                            loading = false
-                            adapter.submitList(emptyList(), false)
+                            onLoaded(emptyList(), false)
                             return
                         }
                         appState.defaultFavoriteId = firstFolder.id
                         networkManager.getFavoriteFolderDetail(firstFolder.id, page, 20, object : NetResultCallback<BaseResponse<FavoriteFolderDetailWrapper>> {
                             override fun onResponse(detailResp: BaseResponse<FavoriteFolderDetailWrapper>?) {
-                                loading = false
-                                if (!isAdded) return
-                                val list = detailResp?.data?.medias.orEmpty().map { MediaCardMapper.fromFavorite(it) }
-                                adapter.submitList(list, append)
-                                animateListIn(append)
+                                onLoaded(detailResp?.data?.medias.orEmpty().map { MediaCardMapper.fromFavorite(it) }, append)
                             }
 
-                            override fun onFailure(th: Throwable?) {
-                                loading = false
-                                showError(th)
-                            }
+                            override fun onFailure(th: Throwable?) = onFailed(th)
                         })
                     }
 
-                    override fun onFailure(th: Throwable?) {
-                        loading = false
-                        showError(th)
-                    }
+                    override fun onFailure(th: Throwable?) = onFailed(th)
                 })
             }
 
             FeedType.FOLLOWING_BANGUMI -> networkManager.getMyFollowingSeries(1, page, 20, appState.userMid, object : NetResultCallback<BaseResponse<MyFollowingResponseWrapper>> {
                 override fun onResponse(response: BaseResponse<MyFollowingResponseWrapper>?) {
-                    loading = false
-                    if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { MediaCardMapper.fromFollowingSeries(it) }
-                    adapter.submitList(list, append)
-                    animateListIn(append)
+                    onLoaded(response?.data?.list.orEmpty().map { MediaCardMapper.fromFollowingSeries(it) }, append)
                 }
 
-                override fun onFailure(th: Throwable?) {
-                    loading = false
-                    showError(th)
-                }
+                override fun onFailure(th: Throwable?) = onFailed(th)
             })
 
             FeedType.FOLLOWING_CINEMA -> networkManager.getMyFollowingSeries(2, page, 20, appState.userMid, object : NetResultCallback<BaseResponse<MyFollowingResponseWrapper>> {
                 override fun onResponse(response: BaseResponse<MyFollowingResponseWrapper>?) {
-                    loading = false
-                    if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { MediaCardMapper.fromFollowingSeries(it) }
-                    adapter.submitList(list, append)
-                    animateListIn(append)
+                    onLoaded(response?.data?.list.orEmpty().map { MediaCardMapper.fromFollowingSeries(it) }, append)
                 }
 
-                override fun onFailure(th: Throwable?) {
-                    loading = false
-                    showError(th)
-                }
+                override fun onFailure(th: Throwable?) = onFailed(th)
             })
 
             FeedType.LATER_WATCH -> networkManager.getLaterWatch(object : NetResultCallback<BaseResponse<LaterWatchWrapper>> {
                 override fun onResponse(response: BaseResponse<LaterWatchWrapper>?) {
-                    loading = false
-                    if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { it.toCard() }
-                    adapter.submitList(list, false)
-                    animateListIn(false)
+                    onLoaded(response?.data?.list.orEmpty().map { it.toCard() }, false)
                 }
 
-                override fun onFailure(th: Throwable?) {
-                    loading = false
-                    showError(th)
-                }
+                override fun onFailure(th: Throwable?) = onFailed(th)
             })
         }
     }

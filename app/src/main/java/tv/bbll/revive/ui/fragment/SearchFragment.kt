@@ -1,7 +1,5 @@
 package tv.bbll.revive.ui.fragment
 
-import tv.bbll.revive.util.FormatUtils
-
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -45,7 +43,7 @@ import tv.bbll.revive.ui.adapter.MediaCardMapper
 import tv.bbll.revive.ui.adapter.VideoGridAdapter
 import tv.bbll.revive.ui.view.keyboard.KeyboardView
 import tv.bbll.revive.data.prefs.AppPreferences
-import org.json.JSONArray
+import tv.bbll.revive.data.prefs.SearchHistoryStore
 import org.koin.android.ext.android.inject
 
 class SearchFragment : Fragment() {
@@ -364,31 +362,17 @@ class SearchFragment : Fragment() {
 
     private fun loadHistoryFromPrefs() {
         searchHistory.clear()
-        val raw = appPrefs.searchHistoryJson
-        runCatching {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val s = arr.optString(i, "").trim()
-                if (s.isNotEmpty()) searchHistory.add(s)
-            }
-        }
+        searchHistory.addAll(SearchHistoryStore.parse(appPrefs.searchHistoryJson))
     }
 
     private fun saveHistoryToPrefs() {
-        val arr = JSONArray()
-        searchHistory.take(20).forEach { arr.put(it) }
-        appPrefs.searchHistoryJson = arr.toString()
+        appPrefs.searchHistoryJson = SearchHistoryStore.serialize(searchHistory)
     }
 
     private fun addHistoryItem(keyword: String) {
-        val kw = keyword.trim()
-        if (kw.isEmpty()) return
-        searchHistory.remove(kw)
-        searchHistory.add(0, kw)
-        if (searchHistory.size > 20) {
-            searchHistory.subList(20, searchHistory.size).clear()
+        if (SearchHistoryStore.record(searchHistory, keyword)) {
+            saveHistoryToPrefs()
         }
-        saveHistoryToPrefs()
     }
 
     private fun removeHistoryItem(keyword: String) {

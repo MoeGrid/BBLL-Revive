@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.wifi.WifiManager
-import android.os.Build
 import android.os.Bundle
 import android.text.format.Formatter
 import android.view.Gravity
@@ -24,24 +23,21 @@ import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import tv.bbll.revive.BuildConfig
+import org.koin.android.ext.android.inject
 import tv.bbll.revive.R
-import tv.bbll.revive.cast.CastDebugLog
 import tv.bbll.revive.cast.CastManager
 import tv.bbll.revive.cast.ui.CastDebugDialog
 import tv.bbll.revive.data.prefs.AppPreferences
 import tv.bbll.revive.network.NetworkManager
 import tv.bbll.revive.ui.MainActivity
-import tv.bbll.revive.ui.dialog.AppLogDialog
 import tv.bbll.revive.ui.dialog.TvDialogs
 import tv.bbll.revive.update.AppUpdater
-import tv.bbll.revive.util.AppLog
 import tv.bbll.revive.util.DeviceCapabilityDetector
 import tv.bbll.revive.util.FormatUtils
 import tv.bbll.revive.util.ThemePalette
-import org.koin.android.ext.android.inject
+import tv.bbll.revive.util.dp
+import tv.bbll.revive.util.dpF
 import java.io.File
-import java.util.Locale
 
 class SettingsFragment : Fragment() {
 
@@ -54,9 +50,10 @@ class SettingsFragment : Fragment() {
 
     private lateinit var recyclerView: RecyclerView
     private lateinit var aboutContainer: View
-    private var currentSection = 0
+    private var currentSection = SettingSection.COMMON
     private val currentRows = mutableListOf<SettingRow>()
     private lateinit var adapter: SettingAdapter
+    private lateinit var sectionBuilder: SettingsSectionBuilder
     private var cachedCacheSizeText: String = "计算中..."
     private var cachedDeviceCap: DeviceCapabilityDetector.DeviceReport? = null
     private var cachedLanIp: String? = null
@@ -75,23 +72,66 @@ class SettingsFragment : Fragment() {
         adapter = SettingAdapter(currentRows)
         recyclerView.adapter = adapter
 
-        val btnCommon = view.findViewById<View>(R.id.button_setting_common)
-        val btnPlay = view.findViewById<View>(R.id.button_setting_play)
-        val btnDm = view.findViewById<View>(R.id.button_setting_dm)
-        val btnCast = view.findViewById<View>(R.id.button_setting_cast)
-        val btnLog = view.findViewById<View>(R.id.button_setting_log)
-        val btnAbout = view.findViewById<View>(R.id.button_setting_about)
-        val btnDevice = view.findViewById<View>(R.id.button_setting_device)
+        sectionBuilder = SettingsSectionBuilder(
+            appPrefs = appPrefs,
+            networkManager = networkManager,
+            castManager = castManager,
+            host = object : SettingsSectionBuilder.Host {
+                override fun requireHostContext(): Context = requireContext()
+                override fun screenResolutionPrefix(): String {
+                    val dm = resources.displayMetrics
+                    return "${dm.widthPixels}x${dm.heightPixels}"
+                }
+                override fun cachedCacheSizeText(): String = cachedCacheSizeText
+                override fun cachedDeviceCap(): DeviceCapabilityDetector.DeviceReport? = cachedDeviceCap
+                override fun cachedLanIp(): String? = cachedLanIp
+                override fun refreshRow(pos: Int) = this@SettingsFragment.refreshRow(pos)
+                override fun reloadSection(section: SettingSection) {
+                    if (isAdded && currentSection == section) showSection(section)
+                }
+                override fun showOptionDialog(
+                    title: String,
+                    options: List<String>,
+                    currentIndex: Int,
+                    onSelected: (Int) -> Unit
+                ) = this@SettingsFragment.showOptionDialog(title, options, currentIndex, onSelected)
 
-        val sectionButtons = listOf(btnCommon, btnPlay, btnDm, btnCast, btnLog, btnAbout, btnDevice)
-        sectionButtons.forEachIndexed { idx, btn ->
+                override fun showBooleanOptionDialog(
+                    title: String,
+                    currentValue: Boolean,
+                    rowPos: Int,
+                    onSave: (Boolean) -> Unit
+                ) = this@SettingsFragment.showBooleanOptionDialog(title, currentValue, rowPos, onSave)
+
+                override fun clearCacheAsync(rowPos: Int) = this@SettingsFragment.clearCacheAsync(rowPos)
+                override fun checkForGitHubUpdate() = this@SettingsFragment.checkForGitHubUpdate()
+                override fun onThemeChanged() { (activity as? MainActivity)?.applyTheme() }
+                override fun onFullScreenChanged() { (activity as? MainActivity)?.applyFullScreenMode() }
+                override fun showCastNameDialog(rowPos: Int) = this@SettingsFragment.showCastNameDialog(rowPos)
+                override fun showCastDebugDialog() = this@SettingsFragment.showCastDebugDialog()
+                override fun showHardwareDetailDialog(title: String, detailText: String) {
+                    TvDialogs.showScrollableText(requireContext(), title, detailText)
+                }
+            }
+        )
+
+        val sectionButtons = listOf(
+            SettingSection.COMMON to view.findViewById<View>(R.id.button_setting_common),
+            SettingSection.PLAY to view.findViewById<View>(R.id.button_setting_play),
+            SettingSection.DANMAKU to view.findViewById<View>(R.id.button_setting_dm),
+            SettingSection.CAST to view.findViewById<View>(R.id.button_setting_cast),
+            SettingSection.LOG to view.findViewById<View>(R.id.button_setting_log),
+            SettingSection.ABOUT to view.findViewById<View>(R.id.button_setting_about),
+            SettingSection.DEVICE to view.findViewById<View>(R.id.button_setting_device)
+        )
+        sectionButtons.forEach { (section, btn) ->
             btn.setOnClickListener {
-                sectionButtons.forEachIndexed { i, b -> b.isSelected = (i == idx) }
-                showSection(idx)
+                sectionButtons.forEach { (s, b) -> b.isSelected = (s == section) }
+                showSection(section)
             }
         }
-        btnCommon.isSelected = true
-        showSection(0)
+        sectionButtons.first().second.isSelected = true
+        showSection(SettingSection.COMMON)
         loadCacheSizeAsync()
     }
 
@@ -100,11 +140,23 @@ class SettingsFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             val bytes = withContext(Dispatchers.IO) { dirSize(cacheDir) }
             if (!isAdded) return@launch
-            cachedCacheSizeText = formatSize(bytes)
-            if (currentSection == 0 && currentRows.isNotEmpty()) {
+            cachedCacheSizeText = FormatUtils.formatByteSize(bytes)
+            if (currentSection == SettingSection.COMMON && currentRows.isNotEmpty()) {
                 currentRows[0].value = cachedCacheSizeText
                 adapter.notifyItemChanged(0)
             }
+        }
+    }
+
+    private fun clearCacheAsync(rowPos: Int) {
+        val ctx = context ?: return
+        val dir = ctx.cacheDir
+        viewLifecycleOwner.lifecycleScope.launch {
+            withContext(Dispatchers.IO) { deleteChildren(dir) }
+            if (!isAdded) return@launch
+            cachedCacheSizeText = FormatUtils.formatByteSize(0L)
+            Toast.makeText(ctx, "缓存已清理", Toast.LENGTH_SHORT).show()
+            refreshRow(rowPos)
         }
     }
 
@@ -130,17 +182,15 @@ class SettingsFragment : Fragment() {
             if (!isAdded) return@launch
             cachedDeviceCap = cap
             cachedLanIp = ip
-            if (currentSection == 6) {
-                currentRows.clear()
-                currentRows.addAll(buildRowsForSection(6))
-                adapter.notifyDataSetChanged()
+            if (currentSection == SettingSection.DEVICE) {
+                showSection(SettingSection.DEVICE)
             }
         }
     }
 
-    private fun showSection(section: Int) {
+    private fun showSection(section: SettingSection) {
         currentSection = section
-        if (section == 5) {
+        if (section == SettingSection.ABOUT) {
             recyclerView.visibility = View.GONE
             aboutContainer.visibility = View.VISIBLE
             return
@@ -149,14 +199,16 @@ class SettingsFragment : Fragment() {
         recyclerView.visibility = View.VISIBLE
 
         currentRows.clear()
-        currentRows.addAll(buildRowsForSection(section))
+        currentRows.addAll(sectionBuilder.buildRows(section))
         adapter.notifyDataSetChanged()
-        if (section == 0) loadCacheSizeAsync()
-        if (section == 6 && (cachedDeviceCap == null || cachedLanIp == null)) loadDeviceInfoAsync()
+        if (section == SettingSection.COMMON) loadCacheSizeAsync()
+        if (section == SettingSection.DEVICE && (cachedDeviceCap == null || cachedLanIp == null)) {
+            loadDeviceInfoAsync()
+        }
     }
 
     private fun refreshRow(pos: Int) {
-        val updated = buildRowsForSection(currentSection)
+        val updated = sectionBuilder.buildRows(currentSection)
         if (pos in updated.indices && pos in currentRows.indices) {
             currentRows[pos] = updated[pos]
             adapter.notifyItemChanged(pos)
@@ -179,428 +231,19 @@ class SettingsFragment : Fragment() {
         onSave: (Boolean) -> Unit
     ) {
         showOptionDialog(title, listOf("开", "关"), if (currentValue) 0 else 1) { idx ->
-            val newVal = (idx == 0)
-            onSave(newVal)
+            onSave(idx == 0)
             refreshRow(rowPos)
         }
     }
 
-    private fun buildRowsForSection(section: Int): List<SettingRow> {
-        val ctx = requireContext()
-        return when (section) {
-            // 1. 通用设置
-            0 -> listOf(
-                SettingRow("清除缓存", cachedCacheSizeText) { pos ->
-                    showOptionDialog("清除缓存", listOf("确认清除缓存", "取消"), 0) { idx ->
-                        if (idx == 0) {
-                            val dir = ctx.cacheDir
-                            viewLifecycleOwner.lifecycleScope.launch {
-                                withContext(Dispatchers.IO) { deleteChildren(dir) }
-                                if (!isAdded) return@launch
-                                cachedCacheSizeText = formatSize(0L)
-                                Toast.makeText(ctx, "缓存已清理", Toast.LENGTH_SHORT).show()
-                                refreshRow(pos)
-                            }
-                        }
-                    }
-                },
-                SettingRow("缓存限制", appPrefs.cacheLimit) { pos ->
-                    val opts = listOf("无限制", "10M", "30M", "50M", "100M", "500M")
-                    showOptionDialog("缓存限制", opts, opts.indexOf(appPrefs.cacheLimit)) { idx ->
-                        appPrefs.cacheLimit = opts[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("检查更新", BuildConfig.VERSION_NAME) {
-                    checkForGitHubUpdate()
-                },
-                SettingRow("启动时自动检查更新", onOff(appPrefs.autoCheckUpdate)) { pos ->
-                    showBooleanOptionDialog("启动时自动检查更新", appPrefs.autoCheckUpdate, pos) {
-                        appPrefs.autoCheckUpdate = it
-                    }
-                },
-                SettingRow("默认启动页面", appPrefs.startPage) { pos ->
-                    val opts = listOf("推荐", "热门", "番剧", "影视", "分区", "动态", "历史", "稍后观看")
-                    showOptionDialog("默认启动页面", opts, opts.indexOf(appPrefs.startPage)) { idx ->
-                        appPrefs.startPage = opts[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("UP主列表排序", AppPreferences.upListSortLabel(appPrefs.upListSortOrder)) { pos ->
-                    val opts = listOf("按更新时间", "常看优先", "按关注时间", "按UP主名字")
-                    val cur = appPrefs.upListSortOrder.coerceIn(0, opts.lastIndex)
-                    showOptionDialog("UP主列表排序", opts, cur) { idx ->
-                        appPrefs.upListSortOrder = idx
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("图片质量", imageQualityLabel(appPrefs.imageQualityLevel)) { pos ->
-                    val opts = listOf("低尺寸", "中尺寸", "原图")
-                    showOptionDialog("图片质量", opts, appPrefs.imageQualityLevel) { idx ->
-                        appPrefs.imageQualityLevel = idx
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("主题", appPrefs.appTheme) { pos ->
-                    val opts = listOf("粉红", "黑色", "灰色")
-                    showOptionDialog("主题", opts, opts.indexOf(appPrefs.appTheme)) { idx ->
-                        appPrefs.appTheme = opts[idx]
-                        (activity as? MainActivity)?.applyTheme()
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("以全屏模式运行", onOff(appPrefs.fullScreenMode)) { pos ->
-                    showBooleanOptionDialog("以全屏模式运行", appPrefs.fullScreenMode, pos) {
-                        appPrefs.fullScreenMode = it
-                        (activity as? MainActivity)?.applyFullScreenMode()
-                    }
-                }
-            )
-
-            // 2. 播放设置
-            1 -> listOf(
-                SettingRow("默认画质", qualityLabel(appPrefs.defaultQuality)) { pos ->
-                    val qns = listOf(127, 126, 125, 120, 116, 112, 80, 64, 32)
-                    val labels = qns.map { qualityLabel(it) }
-                    showOptionDialog("默认画质", labels, qns.indexOf(appPrefs.defaultQuality)) { idx ->
-                        appPrefs.defaultQuality = qns[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("默认音轨", appPrefs.defaultAudioQuality) { pos ->
-                    val opts = listOf("Hi-Res", "杜比全景声", "192Kbps", "132Kbps", "64Kbps")
-                    showOptionDialog("默认音轨", opts, opts.indexOf(appPrefs.defaultAudioQuality)) { idx ->
-                        appPrefs.defaultAudioQuality = opts[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("默认播放速度", String.format(Locale.US, "%.2g", appPrefs.defaultPlaySpeed)) { pos ->
-                    val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
-                    val labels = speeds.map { "${it}x" }
-                    val cur = appPrefs.defaultPlaySpeed
-                    val curIdx = speeds.indexOfFirst { kotlin.math.abs(it - cur) < 0.05f }
-                    showOptionDialog("默认播放速度", labels, curIdx) { idx ->
-                        appPrefs.defaultPlaySpeed = speeds[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("播放完成后", continuationLabel(appPrefs.continuationPlayType)) { pos ->
-                    val opts = listOf(
-                        "什么都不做",
-                        "播放推荐视频",
-                        "播放列表中的下一个",
-                        "播放剧集和 PV 中的下一个"
-                    )
-                    val cur = appPrefs.continuationPlayType.coerceIn(0, opts.lastIndex)
-                    showOptionDialog("播放完成后", opts, cur) { idx ->
-                        appPrefs.continuationPlayType = idx
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("都播完后退出播放器", onOff(appPrefs.exitPlayerAfterPlay)) { pos ->
-                    showBooleanOptionDialog("都播完后退出播放器", appPrefs.exitPlayerAfterPlay, pos) {
-                        appPrefs.exitPlayerAfterPlay = it
-                    }
-                },
-                SettingRow("显示快进快退按钮", onOff(appPrefs.showSeekButtons)) { pos ->
-                    showBooleanOptionDialog("显示快进快退按钮", appPrefs.showSeekButtons, pos) {
-                        appPrefs.showSeekButtons = it
-                    }
-                },
-                SettingRow("视频编码", appPrefs.videoCodec) { pos ->
-                    val opts = listOf("HEVC", "AVC", "AV1")
-                    showOptionDialog("视频编码", opts, opts.indexOf(appPrefs.videoCodec)) { idx ->
-                        appPrefs.videoCodec = opts[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("默认启用字幕", onOff(appPrefs.defaultSubtitle)) { pos ->
-                    showBooleanOptionDialog("默认启用字幕", appPrefs.defaultSubtitle, pos) {
-                        appPrefs.defaultSubtitle = it
-                    }
-                },
-                SettingRow("字幕字号", appPrefs.subtitleFontSize.toString()) { pos ->
-                    val sizes = listOf(35, 40, 45, 50, 55)
-                    showOptionDialog("字幕字号", sizes.map { it.toString() }, sizes.indexOf(appPrefs.subtitleFontSize)) { idx ->
-                        appPrefs.subtitleFontSize = sizes[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("显示视频调试信息", onOff(appPrefs.showDebug)) { pos ->
-                    showBooleanOptionDialog("显示视频调试信息", appPrefs.showDebug, pos) {
-                        appPrefs.showDebug = it
-                    }
-                },
-                SettingRow("显示视频详情页", onOff(appPrefs.showVideoDetail)) { pos ->
-                    showBooleanOptionDialog("显示视频详情页", appPrefs.showVideoDetail, pos) {
-                        appPrefs.showVideoDetail = it
-                    }
-                },
-                SettingRow("显示底部常驻进度条", onOff(appPrefs.showBottomProgressBar)) { pos ->
-                    showBooleanOptionDialog("显示底部常驻进度条", appPrefs.showBottomProgressBar, pos) {
-                        appPrefs.showBottomProgressBar = it
-                    }
-                },
-                SettingRow("简化操作按键", onOff(appPrefs.simpleKeyPress)) { pos ->
-                    showBooleanOptionDialog("简化操作按键", appPrefs.simpleKeyPress, pos) {
-                        appPrefs.simpleKeyPress = it
-                    }
-                },
-                SettingRow("默认投币数", appPrefs.defaultCoinCount.toString()) { pos ->
-                    val opts = listOf("1", "2")
-                    showOptionDialog("默认投币数", opts, if (appPrefs.defaultCoinCount == 1) 0 else 1) { idx ->
-                        appPrefs.defaultCoinCount = if (idx == 0) 1 else 2
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("显示上下集切换按钮", onOff(appPrefs.showPrevNextButtons)) { pos ->
-                    showBooleanOptionDialog("显示上下集切换按钮", appPrefs.showPrevNextButtons, pos) {
-                        appPrefs.showPrevNextButtons = it
-                    }
-                },
-                SettingRow("显示弹幕开关按钮", onOff(appPrefs.showDmSwitchButton)) { pos ->
-                    showBooleanOptionDialog("显示弹幕开关按钮", appPrefs.showDmSwitchButton, pos) {
-                        appPrefs.showDmSwitchButton = it
-                    }
-                },
-                SettingRow("快进快退时间间隔", "${appPrefs.seekIntervalSec}s") { pos ->
-                    val opts = listOf(5, 10, 15, 30)
-                    showOptionDialog("快进快退时间间隔", opts.map { "${it}s" }, opts.indexOf(appPrefs.seekIntervalSec)) { idx ->
-                        appPrefs.seekIntervalSec = opts[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("高能进度条", onOff(appPrefs.showHighEnergyProgress)) { pos ->
-                    showBooleanOptionDialog("高能进度条", appPrefs.showHighEnergyProgress, pos) {
-                        appPrefs.showHighEnergyProgress = it
-                    }
-                },
-                SettingRow("跳过片头片尾", onOff(appPrefs.skipIntroOutro)) { pos ->
-                    showBooleanOptionDialog("跳过片头片尾", appPrefs.skipIntroOutro, pos) {
-                        appPrefs.skipIntroOutro = it
-                    }
-                },
-                SettingRow("播放时显示时间", onOff(appPrefs.showClockInPlayer)) { pos ->
-                    showBooleanOptionDialog("播放时显示时间", appPrefs.showClockInPlayer, pos) {
-                        appPrefs.showClockInPlayer = it
-                    }
-                }
-            )
-
-            // 3. 弹幕设置
-            2 -> listOf(
-                SettingRow("弹幕开关", onOff(appPrefs.dmSwitch)) { pos ->
-                    showBooleanOptionDialog("弹幕开关", appPrefs.dmSwitch, pos) {
-                        appPrefs.dmSwitch = it
-                    }
-                },
-                SettingRow("弹幕透明度", String.format(Locale.US, "%.2f", appPrefs.dmAlpha)) { pos ->
-                    val opts = listOf(0.4f, 0.6f, 0.8f, 1.0f)
-                    val cur = appPrefs.dmAlpha
-                    val curIdx = opts.indexOfFirst { kotlin.math.abs(it - cur) < 0.05f }
-                    showOptionDialog("弹幕透明度", opts.map { String.format(Locale.US, "%.2f", it) }, curIdx) { idx ->
-                        appPrefs.dmAlpha = opts[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("弹幕字体大小", appPrefs.dmFontSize.toString()) { pos ->
-                    val opts = (30..55).toList()
-                    val cur = appPrefs.dmFontSize.coerceIn(30, 55)
-                    showOptionDialog("弹幕字体大小", opts.map { it.toString() }, opts.indexOf(cur)) { idx ->
-                        appPrefs.dmFontSize = opts[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("弹幕占屏比", appPrefs.dmScreenArea) { pos ->
-                    val opts = listOf("1/4", "1/2", "3/4", "全屏")
-                    showOptionDialog("弹幕占屏比", opts, opts.indexOf(appPrefs.dmScreenArea)) { idx ->
-                        appPrefs.dmScreenArea = opts[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("弹幕速度", appPrefs.dmSpeed.toString()) { pos ->
-                    val opts = listOf(1, 2, 3, 4, 5)
-                    showOptionDialog("弹幕速度", opts.map { it.toString() }, opts.indexOf(appPrefs.dmSpeed)) { idx ->
-                        appPrefs.dmSpeed = opts[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("允许顶部悬停弹幕", onOff(appPrefs.dmAllowTop)) { pos ->
-                    showBooleanOptionDialog("允许顶部悬停弹幕", appPrefs.dmAllowTop, pos) {
-                        appPrefs.dmAllowTop = it
-                    }
-                },
-                SettingRow("允许底部悬停弹幕", onOff(appPrefs.dmAllowBottom)) { pos ->
-                    showBooleanOptionDialog("允许底部悬停弹幕", appPrefs.dmAllowBottom, pos) {
-                        appPrefs.dmAllowBottom = it
-                    }
-                },
-                SettingRow("弹幕智能屏蔽等级", dmBlockLabel(appPrefs.dmBlockLevel)) { pos ->
-                    val opts = listOf(0, 1, 3, 5, 7, 9)
-                    showOptionDialog("弹幕智能屏蔽等级", opts.map { dmBlockLabel(it) }, opts.indexOf(appPrefs.dmBlockLevel)) { idx ->
-                        appPrefs.dmBlockLevel = opts[idx]
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("允许会员彩色弹幕", onOff(appPrefs.dmAllowColor)) { pos ->
-                    showBooleanOptionDialog("允许会员彩色弹幕", appPrefs.dmAllowColor, pos) {
-                        appPrefs.dmAllowColor = it
-                    }
-                }
-            )
-
-            // 4. 投屏设置
-            3 -> listOf(
-                SettingRow(
-                    "哔哩必连投屏",
-                    if (castManager.isEnabled()) {
-                        if (CastDebugLog.isRunning && CastDebugLog.listenIp.isNotEmpty()) {
-                            "开 (${CastDebugLog.listenIp}:${CastDebugLog.listenPort})"
-                        } else {
-                            "开 (等待网络)"
-                        }
-                    } else {
-                        "关"
-                    }
-                ) { pos ->
-                    showOptionDialog(
-                        "哔哩必连投屏（局域网接收）",
-                        listOf("开", "关"),
-                        if (castManager.isEnabled()) 0 else 1
-                    ) { idx ->
-                        castManager.setEnabled(idx == 0)
-                        refreshRow(pos)
-                    }
-                },
-                SettingRow("投屏设备名称", castManager.getDeviceName()) { pos ->
-                    showCastNameDialog(pos)
-                },
-                SettingRow(
-                    "投屏状态与调试日志",
-                    "SSDP:${CastDebugLog.ssdpSearchCount.get()} NVA:${CastDebugLog.nvaFrameCount.get()}"
-                ) {
-                    showCastDebugDialog()
-                }
-            )
-
-            // 5. 日志
-            4 -> {
-                val webUrl = if (CastDebugLog.isRunning && CastDebugLog.listenIp.isNotEmpty()) {
-                    "http://${CastDebugLog.listenIp}:${CastDebugLog.listenPort}/debug"
-                } else {
-                    "开启投屏服务后可用"
-                }
-                val levelCodes = listOf("E", "W", "I", "D")
-                val levelLabels = listOf("ERROR", "WARN", "INFO", "DEBUG (全部)")
-                val curLevelLabel = levelLabels.getOrElse(levelCodes.indexOf(appPrefs.logMinLevel)) { "ERROR" }
-                listOf(
-                    SettingRow("查看应用日志", "${AppLog.count()} 条") {
-                        AppLogDialog.show(ctx, AppLogDialog.Mode.APP) {
-                            if (isAdded && currentSection == 4) showSection(4)
-                        }
-                    },
-                    SettingRow("查看进程 Logcat", "实时抓取") {
-                        AppLogDialog.show(ctx, AppLogDialog.Mode.LOGCAT)
-                    },
-                    SettingRow("查看最近崩溃日志", if (AppLog.hasLastCrash()) "有记录" else "无") {
-                        AppLogDialog.show(ctx, AppLogDialog.Mode.CRASH) {
-                            if (isAdded && currentSection == 4) showSection(4)
-                        }
-                    },
-                    SettingRow("局域网网页日志", webUrl),
-                    SettingRow("日志记录级别", curLevelLabel) { pos ->
-                        val curIdx = levelCodes.indexOf(appPrefs.logMinLevel).coerceAtLeast(0)
-                        showOptionDialog("日志记录级别", levelLabels, curIdx) { idx ->
-                            appPrefs.logMinLevel = levelCodes[idx]
-                            AppLog.applyConfig(appPrefs.logMinLevel, appPrefs.logMaxEntries, appPrefs.logRecordHttp)
-                            refreshRow(pos)
-                        }
-                    },
-                    SettingRow("记录网络接口日志", onOff(appPrefs.logRecordHttp)) { pos ->
-                        showBooleanOptionDialog("记录网络接口日志", appPrefs.logRecordHttp, pos) {
-                            appPrefs.logRecordHttp = it
-                            AppLog.applyConfig(appPrefs.logMinLevel, appPrefs.logMaxEntries, appPrefs.logRecordHttp)
-                        }
-                    },
-                    SettingRow("日志缓存上限", "${appPrefs.logMaxEntries} 条") { pos ->
-                        val opts = listOf(500, 1000, 2000, 5000)
-                        val curIdx = opts.indexOf(appPrefs.logMaxEntries).let { if (it >= 0) it else 0 }
-                        showOptionDialog("日志缓存上限", opts.map { "$it 条" }, curIdx) { idx ->
-                            appPrefs.logMaxEntries = opts[idx]
-                            AppLog.applyConfig(appPrefs.logMinLevel, appPrefs.logMaxEntries, appPrefs.logRecordHttp)
-                            refreshRow(pos)
-                        }
-                    },
-                    SettingRow("清空所有日志", "内存 + 崩溃记录") {
-                        showOptionDialog("清空所有日志", listOf("确认清空", "取消"), 0) { idx ->
-                            if (idx == 0) {
-                                AppLog.clear()
-                                AppLog.clearLastCrash()
-                                Toast.makeText(ctx, "日志已清空", Toast.LENGTH_SHORT).show()
-                                showSection(4)
-                            }
-                        }
-                    },
-                    SettingRow("重置日志设置", "恢复默认配置") {
-                        showOptionDialog("重置日志设置", listOf("确认重置", "取消"), 0) { idx ->
-                            if (idx == 0) {
-                                appPrefs.resetLogSettings()
-                                AppLog.applyConfig(appPrefs.logMinLevel, appPrefs.logMaxEntries, appPrefs.logRecordHttp)
-                                Toast.makeText(ctx, "已重置为默认日志设置", Toast.LENGTH_SHORT).show()
-                                showSection(4)
-                            }
-                        }
-                    }
-                )
-            }
-
-            // 6. 设备信息
-            else -> {
-                val dm = resources.displayMetrics
-                val cap = cachedDeviceCap
-                val ipStr = cachedLanIp ?: "检测中..."
-                val resWithHz = buildString {
-                    append("${dm.widthPixels}x${dm.heightPixels}")
-                    if ((cap?.refreshRateHz ?: 0) > 0) append(" @ ${cap!!.refreshRateHz}Hz")
-                }
-                listOf(
-                    SettingRow("视频硬解能力", cap?.videoSummary() ?: "检测中...") {
-                        cap?.let { showHardwareDetailDialog("视频硬解能力详情", it.videoDetailText()) }
-                    },
-                    SettingRow("HDR 显示能力", cap?.hdrSummary() ?: "检测中...") {
-                        cap?.let { showHardwareDetailDialog("HDR 显示能力详情", it.hdrDetailText()) }
-                    },
-                    SettingRow("音频解码能力", cap?.audioSummary() ?: "检测中...") {
-                        cap?.let { showHardwareDetailDialog("音频解码能力详情", it.audioDetailText()) }
-                    },
-                    SettingRow("运行内存", cap?.memorySummary ?: "检测中..."),
-                    SettingRow("内部存储", cap?.storageSummary ?: "检测中..."),
-                    SettingRow("分辨率", resWithHz),
-                    SettingRow("CPU", "${Build.HARDWARE} ${Build.SUPPORTED_ABIS.joinToString(" ")}"),
-                    SettingRow("设备", "${Build.MANUFACTURER} ${Build.MODEL}"),
-                    SettingRow("系统", "Android ${Build.VERSION.RELEASE} API${Build.VERSION.SDK_INT}"),
-                    SettingRow("网络", ipStr),
-                    SettingRow("User-Agent", networkManager.currentUA.take(46) + "...") {
-                        showHardwareDetailDialog("User-Agent 详情", networkManager.currentUA)
-                    }
-                )
-            }
-        }
-    }
-
-    private fun showHardwareDetailDialog(title: String, detailText: String) {
-        TvDialogs.showScrollableText(requireContext(), title, detailText)
-    }
-
     private fun showCastNameDialog(rowPos: Int) {
         val ctx = requireContext()
-        val dp = resources.displayMetrics.density
         val dialog = TvDialogs.createDialog(ctx)
         val container = TvDialogs.createPanel(
             context = ctx,
             cornerRadiusDp = 12f,
             bgColor = Color.parseColor("#F22A2D36"),
-            strokeColor = Color.parseColor("#33FFFFFF"),
+            strokeColor = ThemePalette.borderSubtleColor,
             strokeWidthDp = 1f,
             padHDp = 24f,
             padVDp = 20f
@@ -611,7 +254,7 @@ class SettingsFragment : Fragment() {
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, (12f * dp).toInt())
+            setPadding(0, 0, 0, ctx.dp(12f))
         })
 
         val input = EditText(ctx).apply {
@@ -621,11 +264,11 @@ class SettingsFragment : Fragment() {
             hint = "例如: BBLL Revive 客厅"
             textSize = 17f
             setSingleLine(true)
-            setPadding((14f * dp).toInt(), (10f * dp).toInt(), (14f * dp).toInt(), (10f * dp).toInt())
+            setPadding(ctx.dp(14f), ctx.dp(10f), ctx.dp(14f), ctx.dp(10f))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#FF1B1E26"))
-                cornerRadius = 8f * dp
-                setStroke((1f * dp).toInt(), Color.parseColor("#44FFFFFF"))
+                cornerRadius = ctx.dpF(8f)
+                setStroke(ctx.dp(1f), ThemePalette.borderMediumColor)
             }
         }
         container.addView(input)
@@ -633,7 +276,7 @@ class SettingsFragment : Fragment() {
         val btnRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
-            setPadding(0, (16f * dp).toInt(), 0, 0)
+            setPadding(0, ctx.dp(16f), 0, 0)
         }
 
         val cancelBtn = TvDialogs.makeActionButton(
@@ -645,7 +288,7 @@ class SettingsFragment : Fragment() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = (12f * dp).toInt() }
+            ).apply { marginEnd = ctx.dp(12f) }
         }
         val saveBtn = TvDialogs.makeActionButton(
             context = ctx,
@@ -671,29 +314,10 @@ class SettingsFragment : Fragment() {
         }
     }
 
-    private fun onOff(v: Boolean) = if (v) "开" else "关"
-
-    private fun imageQualityLabel(level: Int) = when (level) {
-        0 -> "低尺寸"
-        2 -> "原图"
-        else -> "中尺寸"
-    }
-
-    private fun continuationLabel(type: Int) = when (type) {
-        AppPreferences.CONTINUATION_RECOMMENDED -> "播放推荐视频"
-        AppPreferences.CONTINUATION_PLAYLIST_NEXT -> "播放列表中的下一个"
-        AppPreferences.CONTINUATION_EPISODE_AND_PV -> "播放剧集和 PV 中的下一个"
-        else -> "什么都不做"
-    }
-
-    private fun dmBlockLabel(level: Int) = if (level == 0) "关" else "LV$level"
-
     private fun checkForGitHubUpdate() {
         val ctx = context ?: return
         appUpdater.checkForUpdate(ctx, viewLifecycleOwner.lifecycleScope) { isAdded }
     }
-
-    private fun qualityLabel(qn: Int): String = AppPreferences.qualityLabel(qn)
 
     private fun dirSize(dir: File?): Long {
         if (dir == null || !dir.exists()) return 0L
@@ -705,8 +329,6 @@ class SettingsFragment : Fragment() {
     private fun deleteChildren(dir: File?) {
         dir?.listFiles()?.forEach { it.deleteRecursively() }
     }
-
-    private fun formatSize(bytes: Long): String = FormatUtils.formatByteSize(bytes)
 
     private class SettingAdapter(private val rows: List<SettingRow>) : RecyclerView.Adapter<SettingAdapter.VH>() {
         class VH(view: View) : RecyclerView.ViewHolder(view) {
