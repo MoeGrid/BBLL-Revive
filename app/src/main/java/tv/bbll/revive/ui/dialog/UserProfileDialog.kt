@@ -1156,12 +1156,12 @@ class UserProfileDialog(
                     textSize = 15f
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(Color.parseColor("#E6FFFFFF"))
-                    layoutParams = LinearLayout.LayoutParams((86f * dp).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+                    layoutParams = LinearLayout.LayoutParams((78f * dp).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
                 })
-                yearBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                yearBtn.layoutParams = LinearLayout.LayoutParams((132f * dp).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = (10f * dp).toInt()
                 }
-                monthBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                monthBtn.layoutParams = LinearLayout.LayoutParams((152f * dp).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
                 addView(yearBtn)
                 addView(monthBtn)
             }
@@ -1287,7 +1287,7 @@ class UserProfileDialog(
         panel.addView(actionsRow)
 
         updateDraftUi()
-        TvDialogs.showWithWidthRatio(dialog, panel, widthRatio = 0.56f, minWidthDp = 500f)
+        TvDialogs.showWithWidthRatio(dialog, panel, widthRatio = 0.40f, minWidthDp = 420f)
         startYearBtn.post { startYearBtn.requestFocus() }
     }
 

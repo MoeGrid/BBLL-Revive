@@ -179,6 +179,12 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
                 }
             }
         })
+        (rightRecycler as? tv.bbll.revive.ui.view.GridFocusRecyclerView)?.onRequestLoadMore = {
+            if (!loading && hasMore) {
+                currentPage++
+                loadVideos(append = true)
+            }
+        }
 
         // Initial entry: "全部投稿"
         pendingFocusFollowingList = arguments?.getBoolean(ARG_FOCUS_FOLLOWING_LIST, false) == true
