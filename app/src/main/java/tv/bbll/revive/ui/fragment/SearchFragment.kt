@@ -1,15 +1,11 @@
 package tv.bbll.revive.ui.fragment
 
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.Html
-import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -38,8 +34,8 @@ import tv.bbll.revive.network.response.BaseResponse
 import tv.bbll.revive.network.response.HotWordWrapper
 import tv.bbll.revive.network.response.SearchResponseWrapper
 import tv.bbll.revive.ui.MainActivity
-import tv.bbll.revive.ui.adapter.MediaCardItem
 import tv.bbll.revive.ui.adapter.MediaCardMapper
+import tv.bbll.revive.ui.adapter.SearchPillAdapter
 import tv.bbll.revive.ui.adapter.VideoGridAdapter
 import tv.bbll.revive.ui.view.keyboard.KeyboardView
 import tv.bbll.revive.data.prefs.AppPreferences
@@ -64,8 +60,8 @@ class SearchFragment : Fragment() {
     private lateinit var orderText: TextView
     private lateinit var resultRecyclerView: RecyclerView
     private lateinit var resultAdapter: VideoGridAdapter
-    private lateinit var centerAdapter: PillListAdapter
-    private lateinit var hotAdapter: PillListAdapter
+    private lateinit var centerAdapter: SearchPillAdapter
+    private lateinit var hotAdapter: SearchPillAdapter
 
     private var lanSearchServer: LanSearchServer? = null
     private val hotKeywords = mutableListOf<String>()
@@ -85,6 +81,7 @@ class SearchFragment : Fragment() {
     private var searchPage: Int = 1
     private var searchLoading: Boolean = false
     private var searchHasMore: Boolean = true
+    private var searchGeneration: Int = 0
     private var pendingSuggestRunnable: Runnable? = null
 
     override fun onCreateView(
@@ -106,7 +103,7 @@ class SearchFragment : Fragment() {
 
         loadHistoryFromPrefs()
 
-        centerAdapter = PillListAdapter(
+        centerAdapter = SearchPillAdapter(
             prefix = "🕒 ",
             onClick = { keyword ->
                 editText.setText(keyword)
@@ -123,7 +120,7 @@ class SearchFragment : Fragment() {
         )
         centerRecyclerView.adapter = centerAdapter
 
-        hotAdapter = PillListAdapter(
+        hotAdapter = SearchPillAdapter(
             prefix = "🔥 ",
             onClick = { display ->
                 val actualKeyword = hotDisplayToQuery[display] ?: display
@@ -349,6 +346,8 @@ class SearchFragment : Fragment() {
     }
 
     private fun showKeyboardMode() {
+        searchGeneration++
+        searchLoading = false
         resultContainer.visibility = View.GONE
         keyboardView.visibility = View.VISIBLE
         hotRecyclerView.visibility = View.VISIBLE
@@ -455,23 +454,26 @@ class SearchFragment : Fragment() {
     private fun performSearch(keyword: String, append: Boolean) {
         if (keyword.isEmpty()) return
         if (!append) {
+            searchGeneration++
             currentKeyword = keyword
             searchPage = 1
             searchHasMore = true
             addHistoryItem(keyword)
             orderButton.visibility = if (currentSearchType == SearchType.Video) View.VISIBLE else View.GONE
         }
+        val requestGen = searchGeneration
+        val requestType = currentSearchType
         searchLoading = true
-        val orderParam = if (currentSearchType == SearchType.Video) searchOrders[currentOrderIndex].first else "totalrank"
+        val orderParam = if (requestType == SearchType.Video) searchOrders[currentOrderIndex].first else "totalrank"
         networkManager.searchByTypeWbi(
-            currentSearchType,
+            requestType,
             keyword,
             searchPage,
             orderParam,
             object : NetResultCallback<BaseResponse<SearchResponseWrapper>> {
                 override fun onResponse(response: BaseResponse<SearchResponseWrapper>?) {
+                    if (requestGen != searchGeneration || !isAdded) return
                     searchLoading = false
-                    if (!isAdded) return
                     val rawList = response?.data?.result.orEmpty()
                     if (response != null && response.code != 0 && rawList.isEmpty()) {
                         Toast.makeText(
@@ -482,12 +484,12 @@ class SearchFragment : Fragment() {
                         return
                     }
                     val items = rawList.map { s ->
-                        val rawTitle = when (currentSearchType) {
+                        val rawTitle = when (requestType) {
                             SearchType.User -> s.uname.orEmpty().ifEmpty { s.title.orEmpty() }
                             else -> s.title.orEmpty()
                         }
                         val cleanTitle = Html.fromHtml(rawTitle, Html.FROM_HTML_MODE_LEGACY).toString()
-                        MediaCardMapper.fromSearchItem(s, currentSearchType, cleanTitle)
+                        MediaCardMapper.fromSearchItem(s, requestType, cleanTitle)
                     }
                     searchHasMore = items.size >= 15
                     if (!append) {
@@ -510,8 +512,8 @@ class SearchFragment : Fragment() {
                 }
 
                 override fun onFailure(th: Throwable?) {
+                    if (requestGen != searchGeneration || !isAdded) return
                     searchLoading = false
-                    if (!isAdded) return
                     Toast.makeText(requireContext(), "搜索失败: ${th?.message ?: "网络异常"}", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -525,75 +527,7 @@ class SearchFragment : Fragment() {
         lanSearchServer = null
     }
 
-    /**
-     * Stadium pill-shaped list adapter matching original BBLL hot search & history chips.
-     */
-    private class PillListAdapter(
-        private var prefix: String,
-        private val onClick: (String) -> Unit,
-        private val onLongClick: ((String) -> Boolean)? = null
-    ) : RecyclerView.Adapter<PillListAdapter.VH>() {
-
-        private val items = mutableListOf<String>()
-
-        fun setPrefix(newPrefix: String) {
-            prefix = newPrefix
-        }
-
-        fun submitList(newItems: List<String>) {
-            items.clear()
-            items.addAll(newItems)
-            notifyDataSetChanged()
-        }
-
-        class VH(val tv: TextView) : RecyclerView.ViewHolder(tv)
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-            val dp = parent.resources.displayMetrics.density
-            val normalBg = GradientDrawable().apply {
-                setColor(Color.parseColor("#665A5E68"))
-                cornerRadius = 999f * dp
-            }
-            val focusedBg = GradientDrawable().apply {
-                setColor(tv.bbll.revive.util.ThemePalette.focusHighlightColor(parent.context))
-                cornerRadius = 999f * dp
-            }
-            val tv = TextView(parent.context).apply {
-                textSize = 20f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding((22f * dp).toInt(), (11f * dp).toInt(), (22f * dp).toInt(), (11f * dp).toInt())
-                isFocusable = true
-                isClickable = true
-                isLongClickable = (onLongClick != null)
-                background = normalBg
-                layoutParams = RecyclerView.LayoutParams(
-                    RecyclerView.LayoutParams.WRAP_CONTENT,
-                    RecyclerView.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, (7f * dp).toInt(), 0, (7f * dp).toInt()) }
-                setOnFocusChangeListener { v, hasFocus ->
-                    v.background = if (hasFocus) focusedBg else normalBg
-                }
-            }
-            return VH(tv)
-        }
-
-        override fun onBindViewHolder(holder: VH, position: Int) {
-            val raw = items[position]
-            holder.tv.text = "$prefix$raw"
-            holder.tv.setOnClickListener { onClick(raw) }
-            if (onLongClick != null) {
-                holder.tv.setOnLongClickListener { onLongClick.invoke(raw) }
-            }
-        }
-
-        override fun getItemCount(): Int = items.size
-    }
-
     companion object {
-        private const val KEY_SEARCH_HISTORY = "bbll_search_history_list"
         private const val ARG_INITIAL_QUERY = "initial_query"
 
         fun newInstance(initialQuery: String = ""): SearchFragment =
