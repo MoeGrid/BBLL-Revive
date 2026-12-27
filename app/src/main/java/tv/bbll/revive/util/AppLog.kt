@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
  * `/logs/crash`). Works even on TV ROMs (like XGIMI Android 8.0) that block `adb logcat`.
  */
 object AppLog {
-    private const val MAX_ENTRIES = 2000
+    private const val DEFAULT_MAX_ENTRIES = 2000
     private const val CRASH_FILE_NAME = "last_crash.log"
 
     enum class Level(val code: Char, val priority: Int) {
@@ -50,7 +50,13 @@ object AppLog {
     }
 
     private val seqGen = AtomicLong(0L)
-    private val entries = ArrayDeque<Entry>(MAX_ENTRIES)
+    private val entries = ArrayDeque<Entry>(DEFAULT_MAX_ENTRIES)
+    @Volatile
+    private var maxEntriesLimit: Int = DEFAULT_MAX_ENTRIES
+    @Volatile
+    private var minRecordLevel: Level = Level.D
+    @Volatile
+    private var recordHttpEnabled: Boolean = true
     @Volatile
     private var crashFile: File? = null
     @Volatile
@@ -59,6 +65,19 @@ object AppLog {
     private val sensitiveParamRegex = Regex(
         """(?i)([?&](?:csrf|bili_jct|sessdata|access_key|access_token|ticket|cookie)=)[^&]*"""
     )
+
+    fun applyConfig(minLevelCode: String, maxEntries: Int, recordHttp: Boolean) {
+        minRecordLevel = Level.fromString(minLevelCode) ?: Level.D
+        maxEntriesLimit = maxEntries.coerceIn(200, 10_000)
+        recordHttpEnabled = recordHttp
+        synchronized(entries) {
+            while (entries.size > maxEntriesLimit) {
+                entries.removeFirst()
+            }
+        }
+    }
+
+    fun count(): Int = synchronized(entries) { entries.size }
 
     fun init(cacheDir: File?, versionLabel: String = "") {
         if (cacheDir != null) {
@@ -120,6 +139,7 @@ object AppLog {
         durationMs: Long,
         errorMsg: String?
     ) {
+        if (!recordHttpEnabled && errorMsg == null && httpCode < 400) return
         val lower = rawUrl.lowercase(Locale.US)
         val isMediaAsset = lower.contains("hdslb.com/") ||
             lower.contains("bilivideo.com/") ||
@@ -141,6 +161,7 @@ object AppLog {
         sensitiveParamRegex.replace(rawUrl, "$1***")
 
     private fun append(level: Level, tag: String, message: String) {
+        if (level.priority < minRecordLevel.priority) return
         runCatching {
             when (level) {
                 Level.D -> Log.d(tag, message)
@@ -157,7 +178,7 @@ object AppLog {
             message = message
         )
         synchronized(entries) {
-            if (entries.size >= MAX_ENTRIES) {
+            while (entries.size >= maxEntriesLimit) {
                 entries.removeFirst()
             }
             entries.addLast(entry)

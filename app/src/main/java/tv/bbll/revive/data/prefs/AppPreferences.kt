@@ -185,6 +185,18 @@ class AppPreferences(private val context: Context) {
         get() = PrefUtil.getString(context, KEY_CAST_UUID, "")
         set(value) = PrefUtil.putString(context, KEY_CAST_UUID, value)
 
+    var logMinLevel: String
+        get() = PrefUtil.getString(context, KEY_LOG_MIN_LEVEL, "D")
+        set(value) = PrefUtil.putString(context, KEY_LOG_MIN_LEVEL, value)
+
+    var logRecordHttp: Boolean
+        get() = PrefUtil.getBoolean(context, KEY_LOG_RECORD_HTTP, true)
+        set(value) = PrefUtil.putBoolean(context, KEY_LOG_RECORD_HTTP, value)
+
+    var logMaxEntries: Int
+        get() = PrefUtil.getInt(context, KEY_LOG_MAX_ENTRIES, 2000)
+        set(value) = PrefUtil.putInt(context, KEY_LOG_MAX_ENTRIES, value)
+
     fun enforceCacheLimit(cacheDir: File?) {
         val limitBytes = parseCacheLimitBytes(cacheLimit)
         if (limitBytes <= 0L || cacheDir == null || !cacheDir.exists()) return
@@ -255,6 +267,9 @@ class AppPreferences(private val context: Context) {
         const val KEY_CAST_ENABLED = "biliCastEnabled"
         const val KEY_CAST_NAME = "biliCastDeviceName"
         const val KEY_CAST_UUID = "biliCastDeviceUuid"
+        const val KEY_LOG_MIN_LEVEL = "appLogMinLevel"
+        const val KEY_LOG_RECORD_HTTP = "appLogRecordHttp"
+        const val KEY_LOG_MAX_ENTRIES = "appLogMaxEntries"
 
         fun parseCacheLimitBytes(label: String): Long = when (label.trim().uppercase()) {
             "10M" -> 10L * 1024L * 1024L

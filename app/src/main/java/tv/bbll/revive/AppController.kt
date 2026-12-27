@@ -15,6 +15,8 @@ class AppController : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        val prefs = AppPreferences(this)
+        AppLog.applyConfig(prefs.logMinLevel, prefs.logMaxEntries, prefs.logRecordHttp)
         AppLog.init(cacheDir, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         startKoin {
             androidContext(this@AppController)

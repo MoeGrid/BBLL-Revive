@@ -56,6 +56,9 @@ class AppPreferencesContractTest {
         assertEquals("biliCastEnabled", AppPreferences.KEY_CAST_ENABLED)
         assertEquals("biliCastDeviceName", AppPreferences.KEY_CAST_NAME)
         assertEquals("biliCastDeviceUuid", AppPreferences.KEY_CAST_UUID)
+        assertEquals("appLogMinLevel", AppPreferences.KEY_LOG_MIN_LEVEL)
+        assertEquals("appLogRecordHttp", AppPreferences.KEY_LOG_RECORD_HTTP)
+        assertEquals("appLogMaxEntries", AppPreferences.KEY_LOG_MAX_ENTRIES)
     }
 
     @Test

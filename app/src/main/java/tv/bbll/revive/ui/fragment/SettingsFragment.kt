@@ -32,8 +32,10 @@ import tv.bbll.revive.cast.ui.CastDebugDialog
 import tv.bbll.revive.data.prefs.AppPreferences
 import tv.bbll.revive.network.NetworkManager
 import tv.bbll.revive.ui.MainActivity
+import tv.bbll.revive.ui.dialog.AppLogDialog
 import tv.bbll.revive.ui.dialog.TvDialogs
 import tv.bbll.revive.update.AppUpdater
+import tv.bbll.revive.util.AppLog
 import tv.bbll.revive.util.DeviceCapabilityDetector
 import tv.bbll.revive.util.FormatUtils
 import tv.bbll.revive.util.ThemePalette
@@ -77,10 +79,11 @@ class SettingsFragment : Fragment() {
         val btnPlay = view.findViewById<View>(R.id.button_setting_play)
         val btnDm = view.findViewById<View>(R.id.button_setting_dm)
         val btnCast = view.findViewById<View>(R.id.button_setting_cast)
+        val btnLog = view.findViewById<View>(R.id.button_setting_log)
         val btnAbout = view.findViewById<View>(R.id.button_setting_about)
         val btnDevice = view.findViewById<View>(R.id.button_setting_device)
 
-        val sectionButtons = listOf(btnCommon, btnPlay, btnDm, btnCast, btnAbout, btnDevice)
+        val sectionButtons = listOf(btnCommon, btnPlay, btnDm, btnCast, btnLog, btnAbout, btnDevice)
         sectionButtons.forEachIndexed { idx, btn ->
             btn.setOnClickListener {
                 sectionButtons.forEachIndexed { i, b -> b.isSelected = (i == idx) }
@@ -127,9 +130,9 @@ class SettingsFragment : Fragment() {
             if (!isAdded) return@launch
             cachedDeviceCap = cap
             cachedLanIp = ip
-            if (currentSection == 5) {
+            if (currentSection == 6) {
                 currentRows.clear()
-                currentRows.addAll(buildRowsForSection(5))
+                currentRows.addAll(buildRowsForSection(6))
                 adapter.notifyDataSetChanged()
             }
         }
@@ -137,7 +140,7 @@ class SettingsFragment : Fragment() {
 
     private fun showSection(section: Int) {
         currentSection = section
-        if (section == 4) {
+        if (section == 5) {
             recyclerView.visibility = View.GONE
             aboutContainer.visibility = View.VISIBLE
             return
@@ -149,7 +152,7 @@ class SettingsFragment : Fragment() {
         currentRows.addAll(buildRowsForSection(section))
         adapter.notifyDataSetChanged()
         if (section == 0) loadCacheSizeAsync()
-        if (section == 5 && (cachedDeviceCap == null || cachedLanIp == null)) loadDeviceInfoAsync()
+        if (section == 6 && (cachedDeviceCap == null || cachedLanIp == null)) loadDeviceInfoAsync()
     }
 
     private fun refreshRow(pos: Int) {
@@ -480,7 +483,68 @@ class SettingsFragment : Fragment() {
                 }
             )
 
-            // 5. 设备信息
+            // 5. 日志
+            4 -> {
+                val webUrl = if (CastDebugLog.isRunning && CastDebugLog.listenIp.isNotEmpty()) {
+                    "http://${CastDebugLog.listenIp}:${CastDebugLog.listenPort}/debug"
+                } else {
+                    "开启投屏服务后可用"
+                }
+                val levelCodes = listOf("D", "I", "W", "E")
+                val levelLabels = listOf("DEBUG (全部)", "INFO", "WARN", "ERROR")
+                val curLevelLabel = levelLabels.getOrElse(levelCodes.indexOf(appPrefs.logMinLevel)) { "DEBUG (全部)" }
+                listOf(
+                    SettingRow("查看应用日志", "${AppLog.count()} 条") {
+                        AppLogDialog.show(ctx, AppLogDialog.Mode.APP) {
+                            if (isAdded && currentSection == 4) showSection(4)
+                        }
+                    },
+                    SettingRow("查看进程 Logcat", "实时抓取") {
+                        AppLogDialog.show(ctx, AppLogDialog.Mode.LOGCAT)
+                    },
+                    SettingRow("查看最近崩溃日志", if (AppLog.hasLastCrash()) "有记录" else "无") {
+                        AppLogDialog.show(ctx, AppLogDialog.Mode.CRASH) {
+                            if (isAdded && currentSection == 4) showSection(4)
+                        }
+                    },
+                    SettingRow("局域网网页日志", webUrl),
+                    SettingRow("日志记录级别", curLevelLabel) { pos ->
+                        val curIdx = levelCodes.indexOf(appPrefs.logMinLevel).coerceAtLeast(0)
+                        showOptionDialog("日志记录级别", levelLabels, curIdx) { idx ->
+                            appPrefs.logMinLevel = levelCodes[idx]
+                            AppLog.applyConfig(appPrefs.logMinLevel, appPrefs.logMaxEntries, appPrefs.logRecordHttp)
+                            refreshRow(pos)
+                        }
+                    },
+                    SettingRow("记录网络接口日志", onOff(appPrefs.logRecordHttp)) { pos ->
+                        showBooleanOptionDialog("记录网络接口日志", appPrefs.logRecordHttp, pos) {
+                            appPrefs.logRecordHttp = it
+                            AppLog.applyConfig(appPrefs.logMinLevel, appPrefs.logMaxEntries, appPrefs.logRecordHttp)
+                        }
+                    },
+                    SettingRow("日志缓存上限", "${appPrefs.logMaxEntries} 条") { pos ->
+                        val opts = listOf(500, 1000, 2000, 5000)
+                        val curIdx = opts.indexOf(appPrefs.logMaxEntries).let { if (it >= 0) it else 2 }
+                        showOptionDialog("日志缓存上限", opts.map { "$it 条" }, curIdx) { idx ->
+                            appPrefs.logMaxEntries = opts[idx]
+                            AppLog.applyConfig(appPrefs.logMinLevel, appPrefs.logMaxEntries, appPrefs.logRecordHttp)
+                            refreshRow(pos)
+                        }
+                    },
+                    SettingRow("清空所有日志", "内存 + 崩溃记录") {
+                        showOptionDialog("清空所有日志", listOf("确认清空", "取消"), 0) { idx ->
+                            if (idx == 0) {
+                                AppLog.clear()
+                                AppLog.clearLastCrash()
+                                Toast.makeText(ctx, "日志已清空", Toast.LENGTH_SHORT).show()
+                                showSection(4)
+                            }
+                        }
+                    }
+                )
+            }
+
+            // 6. 设备信息
             else -> {
                 val dm = resources.displayMetrics
                 val cap = cachedDeviceCap
