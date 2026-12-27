@@ -42,8 +42,8 @@ class GridFocusRecyclerView @JvmOverloads constructor(
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val grid = layoutManager as? GridLayoutManager
-        if (grid != null && event.action == KeyEvent.ACTION_DOWN) {
-            return handleGridKeyDown(grid, event)
+        if (grid != null && event.action == KeyEvent.ACTION_DOWN && handleGridKeyDown(grid, event)) {
+            return true
         }
         return super.dispatchKeyEvent(event)
     }
@@ -53,6 +53,15 @@ class GridFocusRecyclerView @JvmOverloads constructor(
      * Also callable directly by a host dialog when focus was transiently held by the container.
      */
     fun handleGridKeyDown(grid: GridLayoutManager, event: KeyEvent, now: Long = System.currentTimeMillis()): Boolean {
+        val isDirectionKey = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT -> true
+            else -> false
+        }
+        if (!isDirectionKey) return false
+
         val count = adapter?.itemCount ?: 0
         if (count <= 0) {
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
