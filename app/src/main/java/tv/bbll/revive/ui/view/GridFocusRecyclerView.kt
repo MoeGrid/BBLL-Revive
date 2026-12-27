@@ -39,6 +39,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
     var isHostAlive: (() -> Boolean)? = null
 
     var lastAdapterPos: Int = 0
+    private var preferredColumn: Int = -1
     private var lastRepeatNavMs: Long = 0L
     private var suppressAutoScrollOnFocus: Boolean = false
     private var focusMoveGeneration: Int = 0
@@ -217,10 +218,14 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                     if (now - lastRepeatNavMs < 45L) return true
                     lastRepeatNavMs = now
                 }
-                val nextPos = when {
-                    currentPos + span < count -> currentPos + span
-                    currentPos / span < (count - 1) / span -> count - 1
-                    else -> currentPos
+                val targetCol = if (preferredColumn in 0 until span) preferredColumn else (currentPos % span)
+                preferredColumn = targetCol
+                val nextRow = currentPos / span + 1
+                val lastRow = (count - 1) / span
+                val nextPos = if (nextRow <= lastRow) {
+                    (nextRow * span + targetCol).coerceAtMost(count - 1)
+                } else {
+                    currentPos
                 }
                 if (nextPos != currentPos) {
                     playSoundEffect(SoundEffectConstants.NAVIGATION_DOWN)
@@ -252,15 +257,21 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                     if (now - lastRepeatNavMs < 45L) return true
                     lastRepeatNavMs = now
                 }
+                val targetCol = if (preferredColumn in 0 until span) preferredColumn else (currentPos % span)
+                preferredColumn = targetCol
+                val prevRow = (currentPos / span - 1).coerceAtLeast(0)
+                val prevPos = (prevRow * span + targetCol).coerceAtMost(count - 1)
                 playSoundEffect(SoundEffectConstants.NAVIGATION_UP)
-                stepGridFocusToPosition(currentPos - span, movingDown = false)
+                stepGridFocusToPosition(prevPos, movingDown = false)
                 true
             }
 
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (currentPos % span < span - 1 && currentPos + 1 < count) {
+                    val nextPos = currentPos + 1
+                    preferredColumn = nextPos % span
                     playSoundEffect(SoundEffectConstants.NAVIGATION_RIGHT)
-                    moveFocusToPosition(currentPos + 1)
+                    moveFocusToPosition(nextPos, preservePreferredColumn = true)
                 } else {
                     val rightTarget = onRightEdgeFocusSearch?.invoke(currentPos)
                     if (rightTarget != null && rightTarget.requestFocus()) {
@@ -272,8 +283,10 @@ class GridFocusRecyclerView @JvmOverloads constructor(
 
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (currentPos % span > 0) {
+                    val prevPos = currentPos - 1
+                    preferredColumn = prevPos % span
                     playSoundEffect(SoundEffectConstants.NAVIGATION_LEFT)
-                    moveFocusToPosition(currentPos - 1)
+                    moveFocusToPosition(prevPos, preservePreferredColumn = true)
                     true
                 } else {
                     trapLeftEdge
@@ -465,6 +478,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
     fun moveFocusToPosition(
         targetPos: Int,
         alignBottom: Boolean = false,
+        preservePreferredColumn: Boolean = false,
         isAlive: () -> Boolean = { isAttachedToWindow },
         onPendingScrollStart: ((Int) -> Unit)? = null,
         onPendingScrollEnd: (() -> Unit)? = null,
@@ -473,6 +487,9 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         val count = adapter?.itemCount ?: 0
         if (count <= 0) return
         val safePos = targetPos.coerceIn(0, count - 1)
+        if (!preservePreferredColumn) {
+            preferredColumn = -1
+        }
         val moveGen = ++focusMoveGeneration
         lastAdapterPos = safePos
         onPositionFocused?.invoke(safePos)
