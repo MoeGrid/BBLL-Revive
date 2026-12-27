@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -17,30 +16,20 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import tv.bbll.revive.AppState
 import tv.bbll.revive.network.BiliExtApi
-import tv.bbll.revive.network.NetResultCallback
 import tv.bbll.revive.network.NetworkManager
-import tv.bbll.revive.network.response.BaseResponse
-import tv.bbll.revive.network.response.UserDynamicResponse
 import tv.bbll.revive.ui.adapter.MediaCardItem
-import tv.bbll.revive.ui.adapter.MediaCardMapper
-import tv.bbll.revive.ui.adapter.VideoGridAdapter
-import tv.bbll.revive.ui.dialog.profile.ProfileCollectionAdapter
-import tv.bbll.revive.ui.dialog.profile.ProfileDynamicAdapter
+import tv.bbll.revive.ui.dialog.profile.ProfileCollectionsTabController
+import tv.bbll.revive.ui.dialog.profile.ProfileDynamicsTabController
 import tv.bbll.revive.ui.dialog.profile.ProfileFocusCoordinator
 import tv.bbll.revive.ui.dialog.profile.ProfileHeaderController
 import tv.bbll.revive.ui.dialog.profile.ProfileQuickJumpRail
+import tv.bbll.revive.ui.dialog.profile.ProfileVideosTabController
 import tv.bbll.revive.ui.dialog.profile.VideoDateFilterDialog
 import tv.bbll.revive.ui.view.GridFocusRecyclerView
 import tv.bbll.revive.util.ThemePalette
@@ -50,11 +39,8 @@ import tv.bbll.revive.util.dpF
 
 /**
  * Unified TV profile dialog merging the signed-in user card and UP host space card.
- * Defaults to the 投稿 (Videos) tab, and also provides 动态 (Dynamics) and 合集与系列 (Collections & Series).
- *
- * Delegates header UI/actions to [ProfileHeaderController], date filtering to [VideoDateFilterDialog],
- * right-side jump controls to [ProfileQuickJumpRail], and TV D-pad focus trapping to
- * [ProfileFocusCoordinator] + [GridFocusRecyclerView].
+ * Coordinates header, tab bar, adaptive window sizing, quick-jump rail, and the three tab controllers:
+ * [ProfileVideosTabController], [ProfileDynamicsTabController], and [ProfileCollectionsTabController].
  */
 class UserProfileDialog(
     context: Context,
@@ -84,40 +70,12 @@ class UserProfileDialog(
     private var activeTab: Tab = if (defaultToDynamics) Tab.DYNAMICS else Tab.VIDEOS
     private var currentSizeMode: SizeMode? = null
 
-    // Videos tab state
-    private val allLoadedVideos = mutableListOf<MediaCardItem>()
-    private var filterStart: VideoDateFilter.DateBound? = null
-    private var filterEnd: VideoDateFilter.DateBound? = null
-    private var filterFetchRemainingPages = 0
-    private var videosPage = 1
-    private var videosHasMore = true
-    private var videosLoading = false
-    private var videosLoadedOnce = false
-    private var didAutoLocateVideo = false
-    private var pendingAutoLocate = !isSelf && (currentBvid.isNotEmpty() || currentAid > 0L)
-    private var userNavigatedVideos = false
-    private var autoLocateGeneration = 0
-
-    // Dynamics tab state
-    private var dynamicsOffset = ""
-    private var dynamicsHasMore = true
-    private var dynamicsLoading = false
-    private var dynamicsLoadedOnce = false
-
-    // Collections tab state
-    private var collectionsPage = 1
-    private var collectionsHasMore = true
-    private var collectionsLoading = false
-    private var collectionsLoadedOnce = false
-    private var activeCollection: BiliExtApi.CollectionEntry? = null
-    private var colVideosPage = 1
-    private var colVideosHasMore = true
-    private var colVideosLoading = false
-
-    // Controllers & views
     private lateinit var headerController: ProfileHeaderController
     private lateinit var quickJumpRail: ProfileQuickJumpRail
     private lateinit var focusCoordinator: ProfileFocusCoordinator
+    private lateinit var videosTab: ProfileVideosTabController
+    private lateinit var dynamicsTab: ProfileDynamicsTabController
+    private lateinit var collectionsTab: ProfileCollectionsTabController
 
     private lateinit var tabVideos: TextView
     private lateinit var tabDynamics: TextView
@@ -127,19 +85,6 @@ class UserProfileDialog(
     private lateinit var contentRow: LinearLayout
     private lateinit var progressBar: ProgressBar
     private lateinit var emptyOrErrorTv: TextView
-    private lateinit var videosRecycler: GridFocusRecyclerView
-    private lateinit var dynamicsRecycler: GridFocusRecyclerView
-    private lateinit var collectionsContainer: LinearLayout
-    private lateinit var collectionBackRow: LinearLayout
-    private lateinit var collectionBackBtn: TextView
-    private lateinit var collectionDetailTitle: TextView
-    private lateinit var collectionsRecycler: GridFocusRecyclerView
-    private lateinit var collectionVideosRecycler: GridFocusRecyclerView
-
-    private lateinit var videosAdapter: VideoGridAdapter
-    private lateinit var dynamicsAdapter: ProfileDynamicAdapter
-    private lateinit var collectionsAdapter: ProfileCollectionAdapter
-    private lateinit var collectionVideosAdapter: VideoGridAdapter
 
     private val displayName: String
         get() = if (::headerController.isInitialized) headerController.displayName else initialName
@@ -149,7 +94,6 @@ class UserProfileDialog(
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
-        val dp = context.resources.displayMetrics.density
         val focusColor = ThemePalette.focusHighlightColor(context)
         val activeColor = ThemePalette.activeHighlightColor(context)
 
@@ -161,10 +105,8 @@ class UserProfileDialog(
             onTriggerLoadMore = { triggerLoadMoreForActiveTab() },
             onUpdateQuickJumpRail = { updateQuickJumpRail() },
             onUserDpadInteraction = {
-                if (activeTab == Tab.VIDEOS) {
-                    userNavigatedVideos = true
-                    pendingAutoLocate = false
-                    autoLocateGeneration++
+                if (activeTab == Tab.VIDEOS && ::videosTab.isInitialized) {
+                    videosTab.onUserDpadInteraction()
                 }
             }
         )
@@ -196,7 +138,6 @@ class UserProfileDialog(
         )
 
         root.addView(headerController.rootView)
-
         root.addView(View(context).apply {
             setBackgroundColor(ThemePalette.dividerSubtleColor)
             layoutParams = LinearLayout.LayoutParams(
@@ -209,20 +150,20 @@ class UserProfileDialog(
         })
 
         root.addView(buildTabBar(focusColor, activeColor))
-        root.addView(buildContentArea(dp, focusColor, activeColor))
+        root.addView(buildContentArea(focusColor, activeColor))
         focusCoordinator.attachGlobalFocusGuard(root)
 
         setContentView(root)
-        videosRecycler.visibility = if (activeTab == Tab.VIDEOS) View.VISIBLE else View.GONE
-        dynamicsRecycler.visibility = if (activeTab == Tab.DYNAMICS) View.VISIBLE else View.GONE
-        collectionsContainer.visibility = if (activeTab == Tab.COLLECTIONS) View.VISIBLE else View.GONE
+        videosTab.recyclerView.visibility = if (activeTab == Tab.VIDEOS) View.VISIBLE else View.GONE
+        dynamicsTab.recyclerView.visibility = if (activeTab == Tab.DYNAMICS) View.VISIBLE else View.GONE
+        collectionsTab.container.visibility = if (activeTab == Tab.COLLECTIONS) View.VISIBLE else View.GONE
         updateTabStyles(focusColor, activeColor)
 
         headerController.loadProfileInfo()
         if (activeTab == Tab.DYNAMICS) {
-            loadDynamics(append = false)
+            dynamicsTab.load(append = false)
         } else {
-            loadVideos(append = false)
+            videosTab.load(append = false)
         }
 
         if (isSelf) {
@@ -252,34 +193,31 @@ class UserProfileDialog(
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && activeTab == Tab.COLLECTIONS && activeCollection != null) {
-            exitCollectionDetail()
+        if (keyCode == KeyEvent.KEYCODE_BACK && activeTab == Tab.COLLECTIONS && collectionsTab.handleBackKey()) {
             return true
         }
         return super.onKeyDown(keyCode, event)
     }
 
-    private fun computeDesiredSizeMode(): SizeMode {
-        return when (activeTab) {
-            Tab.VIDEOS -> when {
-                !videosLoadedOnce -> if (isSelf) SizeMode.COMPACT else SizeMode.EXPANDED
-                videosAdapter.itemCount == 0 -> SizeMode.COMPACT
-                videosAdapter.itemCount <= 3 -> SizeMode.MEDIUM
-                else -> SizeMode.EXPANDED
-            }
-            Tab.DYNAMICS -> when {
-                !dynamicsLoadedOnce -> currentSizeMode ?: if (isSelf) SizeMode.COMPACT else SizeMode.EXPANDED
-                dynamicsAdapter.itemCount == 0 -> SizeMode.COMPACT
-                dynamicsAdapter.itemCount == 1 -> SizeMode.MEDIUM
-                else -> SizeMode.EXPANDED
-            }
-            Tab.COLLECTIONS -> when {
-                activeCollection != null -> SizeMode.EXPANDED
-                !collectionsLoadedOnce -> currentSizeMode ?: SizeMode.COMPACT
-                collectionsAdapter.itemCount == 0 -> SizeMode.COMPACT
-                collectionsAdapter.itemCount <= 2 -> SizeMode.MEDIUM
-                else -> SizeMode.EXPANDED
-            }
+    private fun computeDesiredSizeMode(): SizeMode = when (activeTab) {
+        Tab.VIDEOS -> when {
+            !videosTab.loadedOnce -> if (isSelf) SizeMode.COMPACT else SizeMode.EXPANDED
+            videosTab.itemCount == 0 -> SizeMode.COMPACT
+            videosTab.itemCount <= 3 -> SizeMode.MEDIUM
+            else -> SizeMode.EXPANDED
+        }
+        Tab.DYNAMICS -> when {
+            !dynamicsTab.loadedOnce -> currentSizeMode ?: if (isSelf) SizeMode.COMPACT else SizeMode.EXPANDED
+            dynamicsTab.itemCount == 0 -> SizeMode.COMPACT
+            dynamicsTab.itemCount == 1 -> SizeMode.MEDIUM
+            else -> SizeMode.EXPANDED
+        }
+        Tab.COLLECTIONS -> when {
+            collectionsTab.isInDetail -> SizeMode.EXPANDED
+            !collectionsTab.loadedOnce -> currentSizeMode ?: SizeMode.COMPACT
+            collectionsTab.collectionsCount == 0 -> SizeMode.COMPACT
+            collectionsTab.collectionsCount <= 2 -> SizeMode.MEDIUM
+            else -> SizeMode.EXPANDED
         }
     }
 
@@ -318,57 +256,16 @@ class UserProfileDialog(
         val target: View = when (activeTab) {
             Tab.VIDEOS -> tabVideos
             Tab.DYNAMICS -> tabDynamics
-            Tab.COLLECTIONS -> if (activeCollection != null) collectionBackBtn else tabCollections
+            Tab.COLLECTIONS -> if (collectionsTab.isInDetail) collectionsTab.backButton else tabCollections
         }
         target.requestFocus()
     }
 
     private fun triggerLoadMoreForActiveTab() {
         when (activeTab) {
-            Tab.VIDEOS -> maybeLoadMoreVideos()
-            Tab.DYNAMICS -> maybeLoadMoreDynamics()
-            Tab.COLLECTIONS -> {
-                val col = activeCollection
-                if (col != null) {
-                    val grid = collectionVideosRecycler.layoutManager as? GridLayoutManager ?: return
-                    val last = grid.findLastVisibleItemPosition()
-                    if (!colVideosLoading && colVideosHasMore && (last >= collectionVideosAdapter.itemCount - 9 || last == RecyclerView.NO_POSITION)) {
-                        colVideosPage++
-                        loadCollectionVideos(col, append = true)
-                    }
-                } else {
-                    val grid = collectionsRecycler.layoutManager as? GridLayoutManager ?: return
-                    val last = grid.findLastVisibleItemPosition()
-                    if (!collectionsLoading && collectionsHasMore && (last >= collectionsAdapter.itemCount - 4 || last == RecyclerView.NO_POSITION)) {
-                        collectionsPage++
-                        loadCollections(append = true)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun maybeLoadMoreVideos() {
-        if (videosLoading || !videosHasMore) return
-        val fs = filterStart
-        if (fs != null) {
-            val oldestSec = allLoadedVideos.lastOrNull { it.pubTimestampSec > 0L }?.pubTimestampSec ?: 0L
-            if (VideoDateFilter.hasPassedRange(oldestSec, fs)) return
-        }
-        val grid = videosRecycler.layoutManager as? GridLayoutManager ?: return
-        val last = grid.findLastVisibleItemPosition()
-        if (last >= videosAdapter.itemCount - 9 || last == RecyclerView.NO_POSITION) {
-            videosPage++
-            loadVideos(append = true)
-        }
-    }
-
-    private fun maybeLoadMoreDynamics() {
-        if (dynamicsLoading || !dynamicsHasMore) return
-        val lm = dynamicsRecycler.layoutManager as? LinearLayoutManager ?: return
-        val last = lm.findLastVisibleItemPosition()
-        if (last >= dynamicsAdapter.itemCount - 5 || last == RecyclerView.NO_POSITION) {
-            loadDynamics(append = true)
+            Tab.VIDEOS -> videosTab.maybeLoadMore()
+            Tab.DYNAMICS -> dynamicsTab.maybeLoadMore()
+            Tab.COLLECTIONS -> collectionsTab.maybeLoadMore()
         }
     }
 
@@ -405,7 +302,7 @@ class UserProfileDialog(
 
         btnTimeFilter = TextView(context).apply {
             id = View.generateViewId()
-            text = VideoDateFilter.rangeButtonLabel(filterStart, filterEnd)
+            text = VideoDateFilter.rangeButtonLabel(null, null)
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -421,12 +318,12 @@ class UserProfileDialog(
             setOnClickListener {
                 VideoDateFilterDialog.show(
                     context = context,
-                    timestamps = allLoadedVideos.map { it.pubTimestampSec },
-                    videosHasMore = videosHasMore,
-                    initialStart = filterStart,
-                    initialEnd = filterEnd
+                    timestamps = videosTab.allLoadedVideos.map { it.pubTimestampSec },
+                    videosHasMore = videosTab.hasMore,
+                    initialStart = videosTab.filterStart,
+                    initialEnd = videosTab.filterEnd
                 ) { start, end ->
-                    applyVideoDateRange(start, end, focusColor, activeColor)
+                    videosTab.applyDateRange(start, end)
                 }
             }
         }
@@ -471,9 +368,9 @@ class UserProfileDialog(
             val showFilter = activeTab == Tab.VIDEOS
             btnTimeFilter.visibility = if (showFilter) View.VISIBLE else View.GONE
             tabCollections.nextFocusRightId = if (showFilter) btnTimeFilter.id else tabCollections.id
-            if (showFilter) {
-                btnTimeFilter.text = VideoDateFilter.rangeButtonLabel(filterStart, filterEnd)
-                style(btnTimeFilter, filterStart != null || filterEnd != null)
+            if (showFilter && ::videosTab.isInitialized) {
+                btnTimeFilter.text = VideoDateFilter.rangeButtonLabel(videosTab.filterStart, videosTab.filterEnd)
+                style(btnTimeFilter, videosTab.filterStart != null || videosTab.filterEnd != null)
             }
             if (::quickJumpRail.isInitialized) {
                 val topTarget = if (showFilter) btnTimeFilter.id else headerController.topFocusTargetId(tabCollections.id)
@@ -482,57 +379,7 @@ class UserProfileDialog(
         }
     }
 
-    private fun applyVideoDateRange(
-        rawStart: VideoDateFilter.DateBound?,
-        rawEnd: VideoDateFilter.DateBound?,
-        focusColor: Int,
-        activeColor: Int
-    ) {
-        val (normStart, normEnd) = VideoDateFilter.normalizeBounds(rawStart, rawEnd)
-        filterStart = normStart
-        filterEnd = normEnd
-        pendingAutoLocate = false
-        userNavigatedVideos = true
-        autoLocateGeneration++
-        focusCoordinator.resetForFilterChange()
-        updateTabStyles(focusColor, activeColor)
-
-        val filtered = allLoadedVideos.filter {
-            VideoDateFilter.matchesRange(it.pubTimestampSec, filterStart, filterEnd)
-        }
-        videosAdapter.submitList(filtered, append = false)
-        videosRecycler.scrollToPosition(0)
-        emptyOrErrorTv.visibility = View.GONE
-        progressBar.visibility = View.GONE
-        updateAdaptiveSize()
-
-        if (filterStart != null || filterEnd != null) {
-            val oldestSec = allLoadedVideos.lastOrNull { it.pubTimestampSec > 0L }?.pubTimestampSec ?: 0L
-            val passed = VideoDateFilter.hasPassedRange(oldestSec, filterStart)
-            if (videosHasMore && !passed) {
-                filterFetchRemainingPages = MAX_FILTER_AUTO_FETCH_PAGES
-                if (filtered.isEmpty()) {
-                    progressBar.visibility = View.VISIBLE
-                }
-                if (!videosLoading) {
-                    videosPage++
-                    loadVideos(append = true)
-                }
-            } else {
-                filterFetchRemainingPages = 0
-                if (filtered.isEmpty()) {
-                    showEmpty(VideoDateFilter.emptyMessage(filterStart, filterEnd))
-                }
-            }
-        } else {
-            filterFetchRemainingPages = 0
-            if (filtered.isEmpty() && videosLoadedOnce) {
-                showEmpty("暂无投稿视频")
-            }
-        }
-    }
-
-    private fun buildContentArea(dp: Float, focusColor: Int, activeColor: Int): View {
+    private fun buildContentArea(focusColor: Int, activeColor: Int): View {
         contentRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -549,159 +396,69 @@ class UserProfileDialog(
             )
         }
 
-        // 1. Videos (投稿)
-        videosRecycler = createProfileRecyclerView().apply {
-            layoutManager = GridLayoutManager(context, 3)
-            clipToPadding = false
-            setPadding(0, 0, 0, context.dp(16f))
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            addOnScrollListener(object : RecyclerView.OnScrollListener() {
-                override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                    if (dy > 0) maybeLoadMoreVideos()
-                }
-            })
-        }
-        videosAdapter = VideoGridAdapter { item ->
+        val selectVideoAndDismiss: (MediaCardItem) -> Unit = { item ->
             dismiss()
             onSelectVideo(item)
         }
-        videosRecycler.adapter = videosAdapter
-        area.addView(videosRecycler)
 
-        // 2. Dynamics (动态)
-        dynamicsRecycler = createProfileRecyclerView().apply {
-            layoutManager = LinearLayoutManager(context)
-            visibility = View.GONE
-            clipToPadding = false
-            setPadding(0, 0, 0, context.dp(16f))
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            addOnScrollListener(object : RecyclerView.OnScrollListener() {
-                override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                    if (dy > 0) maybeLoadMoreDynamics()
-                }
-            })
-        }
-        dynamicsAdapter = ProfileDynamicAdapter(
-            dp = dp,
-            focusColor = focusColor,
-            activeColor = activeColor,
-            accentColor = ThemePalette.accentTextColor(context),
-            onOpenComments = { entry -> openDynamicComments(entry) },
-            onPlayVideo = { entry, video -> playDynamicVideo(entry, video) },
-            onViewImages = { images, startIdx ->
-                TvImageViewer.show(
-                    context = context,
-                    scope = scope,
-                    pictures = images,
-                    startIndex = startIdx,
-                    userAgent = networkManager.currentUA
-                )
-            },
-            onLongClickDynamic = { entry, pos -> toggleDynamicLike(entry, pos) }
-        )
-        dynamicsRecycler.adapter = dynamicsAdapter
-        area.addView(dynamicsRecycler)
-
-        // 3. Collections & Series (合集与系列)
-        collectionsContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
-        collectionBackRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = context.dp(10f) }
-        }
-        collectionBackBtn = TvDialogs.makeActionButton(
+        videosTab = ProfileVideosTabController(
             context = context,
-            label = "← 返回合集与系列",
-            normalColor = ThemePalette.surfaceCardFocusedColor,
-            focusColor = focusColor,
-            padHDp = 14f,
-            padVDp = 6f,
-            textSp = 13f
-        ) {
-            exitCollectionDetail()
-        }
-        collectionDetailTitle = TextView(context).apply {
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = context.dp(12f)
-            }
-        }
-        collectionBackRow.addView(collectionBackBtn)
-        collectionBackRow.addView(collectionDetailTitle)
-        collectionsContainer.addView(collectionBackRow)
+            scope = scope,
+            networkManager = networkManager,
+            biliExtApi = biliExtApi,
+            focusCoordinator = focusCoordinator,
+            targetMid = targetMid,
+            isSelf = isSelf,
+            currentBvid = currentBvid,
+            currentAid = currentAid,
+            displayNameProvider = { displayName },
+            isHostShowing = { isShowing },
+            isTabActive = { activeTab == Tab.VIDEOS },
+            onShowLoading = { show -> progressBar.visibility = if (show) View.VISIBLE else View.GONE },
+            onHideEmpty = { emptyOrErrorTv.visibility = View.GONE },
+            onShowEmpty = { msg -> showEmpty(msg) },
+            onUpdateAdaptiveSize = { updateAdaptiveSize() },
+            onUpdateTabStyles = { updateTabStyles(focusColor, activeColor) },
+            onSelectVideo = selectVideoAndDismiss
+        )
+        area.addView(videosTab.recyclerView)
 
-        collectionsRecycler = createProfileRecyclerView().apply {
-            val grid = GridLayoutManager(context, 2)
-            layoutManager = grid
-            clipToPadding = false
-            setPadding(0, 0, 0, context.dp(16f))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-            addOnScrollListener(object : RecyclerView.OnScrollListener() {
-                override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                    if (dy > 0 && !collectionsLoading && collectionsHasMore) {
-                        val last = grid.findLastVisibleItemPosition()
-                        if (last >= collectionsAdapter.itemCount - 4) {
-                            collectionsPage++
-                            loadCollections(append = true)
-                        }
-                    }
-                }
-            })
-        }
-        collectionsAdapter = ProfileCollectionAdapter(dp, focusColor, activeColor) { entry ->
-            openCollectionDetail(entry)
-        }
-        collectionsRecycler.adapter = collectionsAdapter
-        collectionsContainer.addView(collectionsRecycler)
+        dynamicsTab = ProfileDynamicsTabController(
+            context = context,
+            scope = scope,
+            networkManager = networkManager,
+            biliExtApi = biliExtApi,
+            appState = appState,
+            focusCoordinator = focusCoordinator,
+            targetMid = targetMid,
+            displayNameProvider = { displayName },
+            isHostShowing = { isShowing },
+            isTabActive = { activeTab == Tab.DYNAMICS },
+            onShowLoading = { show -> progressBar.visibility = if (show) View.VISIBLE else View.GONE },
+            onHideEmpty = { emptyOrErrorTv.visibility = View.GONE },
+            onShowEmpty = { msg -> showEmpty(msg) },
+            onUpdateAdaptiveSize = { updateAdaptiveSize() },
+            onSelectVideo = selectVideoAndDismiss
+        )
+        area.addView(dynamicsTab.recyclerView)
 
-        collectionVideosRecycler = createProfileRecyclerView().apply {
-            val grid = GridLayoutManager(context, 3)
-            layoutManager = grid
-            visibility = View.GONE
-            clipToPadding = false
-            setPadding(0, 0, 0, context.dp(16f))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-            addOnScrollListener(object : RecyclerView.OnScrollListener() {
-                override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                    val col = activeCollection ?: return
-                    if (dy > 0 && !colVideosLoading && colVideosHasMore) {
-                        val last = grid.findLastVisibleItemPosition()
-                        if (last >= collectionVideosAdapter.itemCount - 6) {
-                            colVideosPage++
-                            loadCollectionVideos(col, append = true)
-                        }
-                    }
-                }
-            })
-        }
-        collectionVideosAdapter = VideoGridAdapter { item ->
-            dismiss()
-            onSelectVideo(item)
-        }
-        collectionVideosRecycler.adapter = collectionVideosAdapter
-        collectionsContainer.addView(collectionVideosRecycler)
-        area.addView(collectionsContainer)
+        collectionsTab = ProfileCollectionsTabController(
+            context = context,
+            scope = scope,
+            biliExtApi = biliExtApi,
+            focusCoordinator = focusCoordinator,
+            targetMid = targetMid,
+            displayNameProvider = { displayName },
+            isHostShowing = { isShowing },
+            isTabActive = { activeTab == Tab.COLLECTIONS },
+            onShowLoading = { show -> progressBar.visibility = if (show) View.VISIBLE else View.GONE },
+            onHideEmpty = { emptyOrErrorTv.visibility = View.GONE },
+            onShowEmpty = { msg -> showEmpty(msg) },
+            onUpdateAdaptiveSize = { updateAdaptiveSize() },
+            onFallbackFocusTab = { tabCollections.requestFocus() },
+            onSelectVideo = selectVideoAndDismiss
+        )
+        area.addView(collectionsTab.container)
 
         progressBar = ProgressBar(context).apply {
             indeterminateTintList = ColorStateList.valueOf(ThemePalette.spinnerTintColor(context))
@@ -737,29 +494,22 @@ class UserProfileDialog(
         return contentRow
     }
 
-    private fun createProfileRecyclerView(): GridFocusRecyclerView =
-        GridFocusRecyclerView(context).also { focusCoordinator.configureRecyclerView(it) }
-
     private fun updateQuickJumpRail() {
         if (!::quickJumpRail.isInitialized) return
         val (count, hasMore) = when (activeTab) {
-            Tab.VIDEOS -> videosAdapter.itemCount to videosHasMore
-            Tab.DYNAMICS -> dynamicsAdapter.itemCount to dynamicsHasMore
-            Tab.COLLECTIONS -> if (activeCollection != null) {
-                collectionVideosAdapter.itemCount to colVideosHasMore
-            } else {
-                collectionsAdapter.itemCount to collectionsHasMore
-            }
+            Tab.VIDEOS -> videosTab.itemCount to videosTab.hasMore
+            Tab.DYNAMICS -> dynamicsTab.itemCount to dynamicsTab.hasMore
+            Tab.COLLECTIONS -> collectionsTab.activeItemCountAndHasMore
         }
         quickJumpRail.update(focusCoordinator.lastListAdapterPos, count, hasMore)
     }
 
     private fun currentActiveRecyclerView(): GridFocusRecyclerView? {
-        if (!::videosRecycler.isInitialized) return null
+        if (!::videosTab.isInitialized) return null
         return when (activeTab) {
-            Tab.VIDEOS -> videosRecycler
-            Tab.DYNAMICS -> dynamicsRecycler
-            Tab.COLLECTIONS -> if (activeCollection != null) collectionVideosRecycler else collectionsRecycler
+            Tab.VIDEOS -> videosTab.recyclerView
+            Tab.DYNAMICS -> dynamicsTab.recyclerView
+            Tab.COLLECTIONS -> collectionsTab.activeRecyclerView
         }
     }
 
@@ -769,25 +519,16 @@ class UserProfileDialog(
         focusCoordinator.resetForTabSwitch()
         updateTabStyles(focusColor, activeColor)
 
-        videosRecycler.visibility = if (tab == Tab.VIDEOS) View.VISIBLE else View.GONE
-        dynamicsRecycler.visibility = if (tab == Tab.DYNAMICS) View.VISIBLE else View.GONE
-        collectionsContainer.visibility = if (tab == Tab.COLLECTIONS) View.VISIBLE else View.GONE
+        videosTab.recyclerView.visibility = if (tab == Tab.VIDEOS) View.VISIBLE else View.GONE
+        dynamicsTab.recyclerView.visibility = if (tab == Tab.DYNAMICS) View.VISIBLE else View.GONE
+        collectionsTab.container.visibility = if (tab == Tab.COLLECTIONS) View.VISIBLE else View.GONE
         emptyOrErrorTv.visibility = View.GONE
         progressBar.visibility = View.GONE
 
         when (tab) {
-            Tab.VIDEOS -> {
-                if (!videosLoadedOnce) loadVideos(append = false)
-                else if (videosAdapter.itemCount == 0) showEmpty("暂无投稿视频")
-            }
-            Tab.DYNAMICS -> {
-                if (!dynamicsLoadedOnce) loadDynamics(append = false)
-                else if (dynamicsAdapter.itemCount == 0) showEmpty("暂无动态")
-            }
-            Tab.COLLECTIONS -> {
-                if (!collectionsLoadedOnce) loadCollections(append = false)
-                else if (activeCollection == null && collectionsAdapter.itemCount == 0) showEmpty("暂无合集与系列")
-            }
+            Tab.VIDEOS -> videosTab.onTabSelected()
+            Tab.DYNAMICS -> dynamicsTab.onTabSelected()
+            Tab.COLLECTIONS -> collectionsTab.onTabSelected()
         }
         updateAdaptiveSize()
     }
@@ -796,372 +537,5 @@ class UserProfileDialog(
         progressBar.visibility = View.GONE
         emptyOrErrorTv.text = msg
         emptyOrErrorTv.visibility = View.VISIBLE
-    }
-
-    private fun loadVideos(append: Boolean) {
-        if (targetMid <= 0L || videosLoading) return
-        videosLoading = true
-        if (!append && activeTab == Tab.VIDEOS) {
-            progressBar.visibility = View.VISIBLE
-            emptyOrErrorTv.visibility = View.GONE
-        }
-        scope.launch {
-            val res = biliExtApi.fetchUserVideos(targetMid, videosPage, 30)
-            if (!isShowing) {
-                videosLoading = false
-                return@launch
-            }
-            if (res.ok) {
-                videosLoading = false
-                videosLoadedOnce = true
-                if (activeTab == Tab.VIDEOS) progressBar.visibility = View.GONE
-                videosHasMore = res.hasMore
-                val cards = res.entries.map { MediaCardMapper.fromUserVideo(it, fallbackAuthor = displayName) }
-                handleVideosPageLoaded(cards, append)
-                return@launch
-            }
-
-            // Fallback to legacy x/space/arc/list if WBI search is temporarily unavailable
-            networkManager.getUserDynamic(
-                targetMid.toString(),
-                videosPage,
-                20,
-                object : NetResultCallback<BaseResponse<UserDynamicResponse>> {
-                    override fun onResponse(response: BaseResponse<UserDynamicResponse>?) {
-                        videosLoading = false
-                        videosLoadedOnce = true
-                        if (!isShowing) return
-                        if (activeTab == Tab.VIDEOS) progressBar.visibility = View.GONE
-                        val data = response?.data
-                        if (data == null) {
-                            if (append && videosPage > 1) videosPage--
-                            updateAdaptiveSize()
-                            if (!append && videosAdapter.itemCount == 0 && activeTab == Tab.VIDEOS) {
-                                showEmpty(res.errorMessage.ifEmpty { "暂无投稿视频" })
-                            }
-                            return
-                        }
-                        videosHasMore = data.has_more
-                        val cards = data.archives.orEmpty().map { v ->
-                            MediaCardMapper.fromVideo(v, fallbackUpName = displayName)
-                        }
-                        handleVideosPageLoaded(cards, append)
-                    }
-
-                    override fun onFailure(th: Throwable?) {
-                        videosLoading = false
-                        videosLoadedOnce = true
-                        if (append && videosPage > 1) videosPage--
-                        if (isShowing && activeTab == Tab.VIDEOS) {
-                            progressBar.visibility = View.GONE
-                            updateAdaptiveSize()
-                            if (!append && videosAdapter.itemCount == 0) {
-                                showEmpty("加载投稿视频失败: ${th?.message ?: "网络异常"}")
-                            }
-                        }
-                    }
-                }
-            )
-        }
-    }
-
-    private fun handleVideosPageLoaded(cards: List<MediaCardItem>, append: Boolean) {
-        if (!append) {
-            allLoadedVideos.clear()
-        }
-        allLoadedVideos.addAll(cards)
-
-        val hasRangeFilter = filterStart != null || filterEnd != null
-        if (hasRangeFilter) {
-            val matching = cards.filter { VideoDateFilter.matchesRange(it.pubTimestampSec, filterStart, filterEnd) }
-            if (!append) {
-                videosAdapter.submitList(matching, append = false)
-            } else if (matching.isNotEmpty()) {
-                videosAdapter.submitList(matching, append = true)
-            }
-            updateAdaptiveSize()
-            if (activeTab != Tab.VIDEOS) return
-
-            val oldestSec = allLoadedVideos.lastOrNull { it.pubTimestampSec > 0L }?.pubTimestampSec ?: 0L
-            val passed = VideoDateFilter.hasPassedRange(oldestSec, filterStart)
-            if (!passed && videosHasMore && filterFetchRemainingPages > 0) {
-                filterFetchRemainingPages--
-                if (videosAdapter.itemCount == 0) {
-                    progressBar.visibility = View.VISIBLE
-                    emptyOrErrorTv.visibility = View.GONE
-                } else {
-                    progressBar.visibility = View.GONE
-                }
-                val startSnap = filterStart
-                val endSnap = filterEnd
-                scope.launch {
-                    delay(100L)
-                    if (isShowing && filterStart == startSnap && filterEnd == endSnap && !videosLoading && videosHasMore) {
-                        videosPage++
-                        loadVideos(append = true)
-                    }
-                }
-            } else {
-                progressBar.visibility = View.GONE
-                if (videosAdapter.itemCount == 0) {
-                    if (!passed && videosHasMore) {
-                        val label = VideoDateFilter.rangeButtonLabel(filterStart, filterEnd).removeSuffix(" ▾")
-                        showEmpty("已翻找 ${allLoadedVideos.size} 个视频，暂未到达 $label，请再次点击筛选继续加载")
-                    } else {
-                        showEmpty(VideoDateFilter.emptyMessage(filterStart, filterEnd))
-                    }
-                }
-            }
-            return
-        }
-
-        // Silent multi-page auto-locate: hold off rendering until target video is found or window exhausted
-        if (pendingAutoLocate && !userNavigatedVideos && activeTab == Tab.VIDEOS) {
-            val targetIdx = allLoadedVideos.indexOfFirst {
-                (currentBvid.isNotEmpty() && it.bvid == currentBvid) ||
-                    (currentAid > 0L && it.aid == currentAid)
-            }
-            if (targetIdx >= 0) {
-                pendingAutoLocate = false
-                didAutoLocateVideo = true
-                progressBar.visibility = View.GONE
-                videosAdapter.submitList(allLoadedVideos, append = false)
-                updateAdaptiveSize()
-                val gen = ++autoLocateGeneration
-                focusCoordinator.pendingScrollTargetPos = targetIdx
-                videosRecycler.scrollPositionToCenter(targetIdx)
-                focusCoordinator.focusRecyclerPositionAfterLayout(
-                    rv = videosRecycler,
-                    targetPos = targetIdx,
-                    shouldContinue = { autoLocateGeneration == gen },
-                    onFocused = { maybeLoadMoreVideos() }
-                )
-                return
-            }
-            if (videosHasMore && videosPage < MAX_AUTO_LOCATE_PAGES) {
-                progressBar.visibility = View.VISIBLE
-                emptyOrErrorTv.visibility = View.GONE
-                videosPage++
-                loadVideos(append = true)
-                return
-            }
-            pendingAutoLocate = false
-            didAutoLocateVideo = true
-            progressBar.visibility = View.GONE
-            videosAdapter.submitList(allLoadedVideos, append = false)
-            updateAdaptiveSize()
-            if (allLoadedVideos.isEmpty()) {
-                showEmpty("暂无投稿视频")
-            } else {
-                val gen = ++autoLocateGeneration
-                focusCoordinator.focusRecyclerPositionAfterLayout(
-                    rv = videosRecycler,
-                    targetPos = 0,
-                    shouldContinue = { autoLocateGeneration == gen },
-                    onFocused = { maybeLoadMoreVideos() }
-                )
-            }
-            return
-        }
-
-        val submitFull = append && videosAdapter.itemCount == 0 && allLoadedVideos.size > cards.size
-        if (submitFull) {
-            videosAdapter.submitList(allLoadedVideos, append = false)
-        } else {
-            videosAdapter.submitList(cards, append)
-        }
-        updateAdaptiveSize()
-        if (!append && videosAdapter.itemCount == 0 && activeTab == Tab.VIDEOS) {
-            showEmpty("暂无投稿视频")
-            return
-        }
-        if (activeTab != Tab.VIDEOS) return
-
-        if (!append && !isSelf && !didAutoLocateVideo && cards.isNotEmpty()) {
-            didAutoLocateVideo = true
-            val gen = ++autoLocateGeneration
-            focusCoordinator.focusRecyclerPositionAfterLayout(
-                rv = videosRecycler,
-                targetPos = 0,
-                shouldContinue = { autoLocateGeneration == gen },
-                onFocused = { maybeLoadMoreVideos() }
-            )
-        } else {
-            videosRecycler.post { maybeLoadMoreVideos() }
-        }
-    }
-
-    private fun loadDynamics(append: Boolean) {
-        if (targetMid <= 0L || dynamicsLoading) return
-        dynamicsLoading = true
-        if (!append && activeTab == Tab.DYNAMICS) {
-            progressBar.visibility = View.VISIBLE
-            emptyOrErrorTv.visibility = View.GONE
-        }
-        scope.launch {
-            val res = biliExtApi.fetchUserSpaceDynamics(targetMid, if (append) dynamicsOffset else "")
-            dynamicsLoading = false
-            dynamicsLoadedOnce = true
-            if (!isShowing) return@launch
-            if (activeTab == Tab.DYNAMICS) progressBar.visibility = View.GONE
-            if (!res.ok) {
-                if (!append && dynamicsAdapter.itemCount == 0 && activeTab == Tab.DYNAMICS) {
-                    showEmpty(res.errorMessage.ifEmpty { "加载动态失败" })
-                }
-                return@launch
-            }
-            dynamicsHasMore = res.hasMore
-            dynamicsOffset = res.nextOffset
-            dynamicsAdapter.submit(res.entries, append)
-            updateAdaptiveSize()
-            if (!append && dynamicsAdapter.itemCount == 0 && activeTab == Tab.DYNAMICS) {
-                showEmpty("暂无动态")
-            }
-        }
-    }
-
-    private fun loadCollections(append: Boolean) {
-        if (targetMid <= 0L || collectionsLoading) return
-        collectionsLoading = true
-        if (!append && activeTab == Tab.COLLECTIONS && activeCollection == null) {
-            progressBar.visibility = View.VISIBLE
-            emptyOrErrorTv.visibility = View.GONE
-        }
-        scope.launch {
-            val res = biliExtApi.fetchUserSeasonsAndSeries(targetMid, collectionsPage, 20)
-            collectionsLoading = false
-            collectionsLoadedOnce = true
-            if (!isShowing) return@launch
-            if (activeTab == Tab.COLLECTIONS && activeCollection == null) progressBar.visibility = View.GONE
-            if (!res.ok) {
-                if (!append && collectionsAdapter.itemCount == 0 && activeTab == Tab.COLLECTIONS) {
-                    showEmpty(res.errorMessage.ifEmpty { "加载合集与系列失败" })
-                }
-                return@launch
-            }
-            collectionsHasMore = res.hasMore
-            collectionsAdapter.submit(res.entries, append)
-            updateAdaptiveSize()
-            if (!append && collectionsAdapter.itemCount == 0 && activeTab == Tab.COLLECTIONS) {
-                showEmpty("暂无合集与系列")
-            }
-        }
-    }
-
-    private fun openCollectionDetail(col: BiliExtApi.CollectionEntry) {
-        activeCollection = col
-        colVideosPage = 1
-        colVideosHasMore = true
-        collectionDetailTitle.text = "${if (col.isSeason) "合集" else "系列"} · ${col.title} (${col.total})"
-        collectionBackRow.visibility = View.VISIBLE
-        collectionsRecycler.visibility = View.GONE
-        collectionVideosRecycler.visibility = View.VISIBLE
-        collectionVideosAdapter.submitList(emptyList(), false)
-        updateAdaptiveSize()
-        loadCollectionVideos(col, append = false)
-    }
-
-    private fun exitCollectionDetail() {
-        activeCollection = null
-        collectionBackRow.visibility = View.GONE
-        collectionVideosRecycler.visibility = View.GONE
-        collectionsRecycler.visibility = View.VISIBLE
-        emptyOrErrorTv.visibility = View.GONE
-        progressBar.visibility = View.GONE
-        updateAdaptiveSize()
-        collectionsRecycler.post {
-            collectionsRecycler.getChildAt(0)?.requestFocus() ?: tabCollections.requestFocus()
-        }
-    }
-
-    private fun loadCollectionVideos(col: BiliExtApi.CollectionEntry, append: Boolean) {
-        if (colVideosLoading) return
-        colVideosLoading = true
-        if (!append) {
-            progressBar.visibility = View.VISIBLE
-            emptyOrErrorTv.visibility = View.GONE
-        }
-        scope.launch {
-            val res = biliExtApi.fetchCollectionVideos(targetMid, col.id, col.isSeason, colVideosPage, 20)
-            colVideosLoading = false
-            if (!isShowing || activeCollection?.id != col.id) return@launch
-            progressBar.visibility = View.GONE
-            if (!res.ok) {
-                if (!append && collectionVideosAdapter.itemCount == 0) {
-                    showEmpty(res.errorMessage.ifEmpty { "加载合集视频失败" })
-                }
-                return@launch
-            }
-            colVideosHasMore = res.hasMore
-            val cards = res.entries.map { MediaCardMapper.fromCollectionVideo(it, displayName) }
-            collectionVideosAdapter.submitList(cards, append)
-            if (!append && collectionVideosAdapter.itemCount == 0) {
-                showEmpty("该合集暂无视频")
-            } else if (!append) {
-                collectionVideosRecycler.post {
-                    collectionVideosRecycler.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                        ?: collectionBackBtn.requestFocus()
-                }
-            }
-        }
-    }
-
-    private fun openDynamicComments(entry: BiliExtApi.SpaceDynamicEntry) {
-        if (entry.commentId > 0L) {
-            DynamicCommentsDialog(
-                context = context,
-                biliExtApi = biliExtApi,
-                oid = entry.commentId,
-                replyType = entry.commentType,
-                userAgent = networkManager.currentUA
-            ).show()
-            return
-        }
-        val dynVideo = entry.video ?: entry.origVideo
-        val allImages = (entry.images + entry.origImages).distinct()
-        when {
-            dynVideo != null -> playDynamicVideo(entry, dynVideo)
-            allImages.isNotEmpty() -> TvImageViewer.show(
-                context = context,
-                scope = scope,
-                pictures = allImages,
-                startIndex = 0,
-                userAgent = networkManager.currentUA
-            )
-            else -> Toast.makeText(context, "该动态暂不支持查看评论", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun playDynamicVideo(entry: BiliExtApi.SpaceDynamicEntry, v: BiliExtApi.SpaceDynamicVideo) {
-        val isForwardedVideo = (entry.video == null && entry.origVideo != null)
-        val videoAuthor = if (isForwardedVideo) entry.origAuthorName.ifEmpty { displayName } else displayName
-        dismiss()
-        onSelectVideo(MediaCardMapper.fromSpaceDynamicVideo(v, videoAuthor))
-    }
-
-    private fun toggleDynamicLike(entry: BiliExtApi.SpaceDynamicEntry, pos: Int) {
-        if (!appState.isLogin || appState.userMid <= 0L) {
-            Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (entry.id.isEmpty()) return
-        val targetLike = !entry.isLiked
-        scope.launch {
-            val res = biliExtApi.toggleDynamicLike(entry.id, appState.userMid, targetLike)
-            if (!isShowing) return@launch
-            if (res.ok) {
-                entry.isLiked = targetLike
-                entry.likeCount = (entry.likeCount + if (targetLike) 1 else -1).coerceAtLeast(0)
-                dynamicsAdapter.notifyItemChanged(pos)
-                Toast.makeText(context, if (targetLike) "已点赞" else "已取消点赞", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    companion object {
-        private const val MAX_AUTO_LOCATE_PAGES = 6
-        private const val MAX_FILTER_AUTO_FETCH_PAGES = 15
     }
 }
