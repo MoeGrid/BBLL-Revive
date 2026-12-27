@@ -674,6 +674,52 @@ internal object BiliExtParsers {
         }
     }
 
+    internal fun parseUserVideosLegacyResponse(
+        body: String,
+        page: Int,
+        pageSize: Int
+    ): BiliExtApi.UserVideosPageResult {
+        if (body.isBlank()) {
+            return BiliExtApi.UserVideosPageResult(ok = false, errorMessage = "投稿列表响应为空")
+        }
+        return try {
+            val root = JsonParser.parseString(body).asJsonObject
+            val code = root.get("code")?.takeIf { !it.isJsonNull }?.asInt ?: -1
+            if (code != 0) {
+                val msg = root.get("message")?.takeIf { !it.isJsonNull }?.asString
+                    ?.takeIf { it.isNotBlank() } ?: "投稿列表加载受限 ($code)"
+                return BiliExtApi.UserVideosPageResult(ok = false, errorMessage = msg)
+            }
+            val data = root.getAsJsonObject("data")
+            val total = data?.getAsJsonObject("page")?.get("count")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+            val archives = data?.get("archives")?.takeIf { it.isJsonArray }?.asJsonArray
+            val entries = buildList {
+                if (archives != null) {
+                    for (el in archives) {
+                        val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                        val bvid = obj.optStr("bvid")
+                        val aid = obj.optLong("aid")
+                        if (bvid.isEmpty() && aid <= 0L) continue
+                        val title = obj.optStr("title")
+                        val cover = obj.optStr("pic")
+                        val author = obj.optObj("author")?.optStr("name").orEmpty()
+                        val stat = obj.optObj("stat")
+                        val play = stat?.optLong("view") ?: 0L
+                        val dm = stat?.optLong("danmaku") ?: 0L
+                        val durationSec = obj.optLong("duration")
+                        val length = if (durationSec > 0L) tv.bbll.revive.util.FormatUtils.formatDuration(durationSec) else ""
+                        val created = obj.optLong("pubdate")
+                        add(BiliExtApi.UserVideoEntry(bvid, aid, title, cover, author, play, dm, length, created))
+                    }
+                }
+            }
+            val hasMore = entries.isNotEmpty() && (page * pageSize < total || (total == 0 && entries.size >= pageSize))
+            BiliExtApi.UserVideosPageResult(ok = true, total = total, hasMore = hasMore, entries = entries)
+        } catch (e: Exception) {
+            BiliExtApi.UserVideosPageResult(ok = false, errorMessage = "投稿列表解析失败: ${e.message ?: "格式异常"}")
+        }
+    }
+
     internal fun parseDynamicVideoFeedUpsResponse(body: String): BiliExtApi.DynamicVideoFeedUpsResult {
         if (body.isBlank()) return BiliExtApi.DynamicVideoFeedUpsResult(ok = false)
         return try {

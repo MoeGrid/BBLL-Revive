@@ -598,6 +598,7 @@ class VideoPlayerFragment : Fragment() {
             isSelf = false,
             currentBvid = if (isSameVideoOwner) currentBvid else "",
             currentAid = if (isSameVideoOwner) currentAid else 0L,
+            currentPubDateSec = if (isSameVideoOwner) currentPubDate else 0L,
             onSelectVideo = { item ->
                 switchedVideo = true
                 (activity as? MainActivity)?.let { act ->

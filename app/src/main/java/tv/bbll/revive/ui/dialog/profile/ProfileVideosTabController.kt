@@ -8,10 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.bbll.revive.network.BiliExtApi
-import tv.bbll.revive.network.NetResultCallback
 import tv.bbll.revive.network.NetworkManager
-import tv.bbll.revive.network.response.BaseResponse
-import tv.bbll.revive.network.response.UserDynamicResponse
 import tv.bbll.revive.ui.adapter.MediaCardItem
 import tv.bbll.revive.ui.adapter.MediaCardMapper
 import tv.bbll.revive.ui.adapter.VideoGridAdapter
@@ -21,11 +18,13 @@ import tv.bbll.revive.util.dp
 
 /**
  * Owns the 投稿 (Videos) tab inside [tv.bbll.revive.ui.dialog.UserProfileDialog]:
- * WBI + fallback pagination, silent jump-free multi-page auto-locate, and start/end date filtering.
+ * WBI + `arc/list` fallback pagination, silent multi-page & binary-search auto-locate by pubdate,
+ * and start/end date filtering with binary page jump for deep historical archives.
  */
 class ProfileVideosTabController(
     context: Context,
     private val scope: CoroutineScope,
+    @Suppress("UNUSED_PARAMETER")
     private val networkManager: NetworkManager,
     private val biliExtApi: BiliExtApi,
     private val focusCoordinator: ProfileFocusCoordinator,
@@ -33,6 +32,7 @@ class ProfileVideosTabController(
     private val isSelf: Boolean,
     private val currentBvid: String,
     private val currentAid: Long,
+    private val currentPubDateSec: Long = 0L,
     private val displayNameProvider: () -> String,
     private val isHostShowing: () -> Boolean,
     private val isTabActive: () -> Boolean,
@@ -57,6 +57,8 @@ class ProfileVideosTabController(
     var loadedOnce: Boolean = false
         private set
 
+    private var totalVideosCount = 0
+    private var jumpedFromPage1 = false
     private var filterFetchRemainingPages = 0
     private var page = 1
     private var loading = false
@@ -130,6 +132,17 @@ class ProfileVideosTabController(
         focusCoordinator.resetForFilterChange()
         onUpdateTabStyles()
 
+        if (filterStart == null && filterEnd == null && jumpedFromPage1) {
+            jumpedFromPage1 = false
+            filterFetchRemainingPages = 0
+            page = 1
+            hasMore = true
+            allLoadedVideos.clear()
+            adapter.submitList(emptyList(), append = false)
+            load(append = false)
+            return
+        }
+
         val filtered = allLoadedVideos.filter {
             VideoDateFilter.matchesRange(it.pubTimestampSec, filterStart, filterEnd)
         }
@@ -142,6 +155,14 @@ class ProfileVideosTabController(
         if (filterStart != null || filterEnd != null) {
             val oldestSec = allLoadedVideos.lastOrNull { it.pubTimestampSec > 0L }?.pubTimestampSec ?: 0L
             val passed = VideoDateFilter.hasPassedRange(oldestSec, filterStart)
+            val endSec = VideoDateFilter.endSecOf(filterEnd)
+            val totalPages = computeTotalPages()
+            if (filtered.isEmpty() && endSec != null && oldestSec > endSec && totalPages > page && !loading) {
+                filterFetchRemainingPages = MAX_FILTER_AUTO_FETCH_PAGES
+                onShowLoading(true)
+                binaryJumpToDateRange(filterStart, filterEnd, endSec, totalPages)
+                return
+            }
             if (hasMore && !passed) {
                 filterFetchRemainingPages = MAX_FILTER_AUTO_FETCH_PAGES
                 if (filtered.isEmpty()) {
@@ -173,64 +194,205 @@ class ProfileVideosTabController(
             onHideEmpty()
         }
         scope.launch {
-            val res = biliExtApi.fetchUserVideos(targetMid, page, 30)
-            if (!isHostShowing()) {
-                loading = false
-                return@launch
-            }
+            val res = biliExtApi.fetchUserVideos(targetMid, page, PAGE_SIZE)
+            loading = false
+            loadedOnce = true
+            if (!isHostShowing()) return@launch
             if (res.ok) {
-                loading = false
-                loadedOnce = true
+                if (res.total > totalVideosCount) {
+                    totalVideosCount = res.total
+                }
                 if (isTabActive()) onShowLoading(false)
                 hasMore = res.hasMore
                 val cards = res.entries.map {
                     MediaCardMapper.fromUserVideo(it, fallbackAuthor = displayNameProvider())
                 }
                 handlePageLoaded(cards, append)
-                return@launch
-            }
-
-            // Fallback to legacy x/space/arc/list if WBI search is temporarily unavailable
-            networkManager.getUserDynamic(
-                targetMid.toString(),
-                page,
-                20,
-                object : NetResultCallback<BaseResponse<UserDynamicResponse>> {
-                    override fun onResponse(response: BaseResponse<UserDynamicResponse>?) {
-                        loading = false
-                        loadedOnce = true
-                        if (!isHostShowing()) return
-                        if (isTabActive()) onShowLoading(false)
-                        val data = response?.data
-                        if (data == null) {
-                            if (append && page > 1) page--
-                            onUpdateAdaptiveSize()
-                            if (!append && adapter.itemCount == 0 && isTabActive()) {
-                                onShowEmpty(res.errorMessage.ifEmpty { "暂无投稿视频" })
-                            }
-                            return
-                        }
-                        hasMore = data.has_more
-                        val cards = data.archives.orEmpty().map { v ->
-                            MediaCardMapper.fromVideo(v, fallbackUpName = displayNameProvider())
-                        }
-                        handlePageLoaded(cards, append)
-                    }
-
-                    override fun onFailure(th: Throwable?) {
-                        loading = false
-                        loadedOnce = true
-                        if (append && page > 1) page--
-                        if (isHostShowing() && isTabActive()) {
-                            onShowLoading(false)
-                            onUpdateAdaptiveSize()
-                            if (!append && adapter.itemCount == 0) {
-                                onShowEmpty("加载投稿视频失败: ${th?.message ?: "网络异常"}")
-                            }
-                        }
+            } else {
+                if (append && page > 1) page--
+                if (isTabActive()) {
+                    onShowLoading(false)
+                    onUpdateAdaptiveSize()
+                    if (!append && adapter.itemCount == 0) {
+                        onShowEmpty(res.errorMessage.ifEmpty { "暂无投稿视频" })
                     }
                 }
-            )
+            }
+        }
+    }
+
+    private fun computeTotalPages(): Int =
+        if (totalVideosCount > 0) ((totalVideosCount + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1) else 0
+
+    private fun isTargetVideo(item: MediaCardItem): Boolean =
+        (currentBvid.isNotEmpty() && item.bvid == currentBvid) ||
+            (currentAid > 0L && item.aid == currentAid)
+
+    private fun binaryLocateByPubDate(targetPubSec: Long, totalPages: Int) {
+        loading = true
+        onShowLoading(true)
+        onHideEmpty()
+        val gen = ++autoLocateGeneration
+        scope.launch {
+            var lo = 2
+            var hi = totalPages
+            var hitPage = -1
+            var hitCards: List<MediaCardItem>? = null
+            var hitHasMore = false
+            var straddlePage = -1
+            var probes = 0
+
+            suspend fun fetchCards(pn: Int): Pair<List<MediaCardItem>, Boolean>? {
+                val res = biliExtApi.fetchUserVideos(targetMid, pn, PAGE_SIZE)
+                if (!res.ok || res.entries.isEmpty()) return null
+                if (res.total > totalVideosCount) totalVideosCount = res.total
+                val cards = res.entries.map {
+                    MediaCardMapper.fromUserVideo(it, fallbackAuthor = displayNameProvider())
+                }
+                return cards to res.hasMore
+            }
+
+            while (lo <= hi && probes < MAX_BINARY_PROBES) {
+                if (!isHostShowing() || userNavigated || autoLocateGeneration != gen) {
+                    loading = false
+                    return@launch
+                }
+                probes++
+                val midPn = (lo + hi) / 2
+                val fetched = fetchCards(midPn) ?: break
+                val (cards, more) = fetched
+                if (cards.any { isTargetVideo(it) }) {
+                    hitPage = midPn
+                    hitCards = cards
+                    hitHasMore = more
+                    break
+                }
+                val firstSec = cards.firstOrNull { it.pubTimestampSec > 0L }?.pubTimestampSec ?: 0L
+                val lastSec = cards.lastOrNull { it.pubTimestampSec > 0L }?.pubTimestampSec ?: 0L
+                if (firstSec == 0L || lastSec == 0L) break
+                if (firstSec >= targetPubSec && targetPubSec >= lastSec) {
+                    straddlePage = midPn
+                    break
+                } else if (targetPubSec > firstSec) {
+                    hi = midPn - 1
+                } else {
+                    lo = midPn + 1
+                }
+            }
+
+            // Check immediate neighbors in case identical timestamps straddle a page boundary
+            if (hitPage < 0 && straddlePage > 0) {
+                for (neighbor in listOf(straddlePage - 1, straddlePage + 1)) {
+                    if (neighbor < 2 || neighbor > totalPages) continue
+                    if (!isHostShowing() || userNavigated || autoLocateGeneration != gen) {
+                        loading = false
+                        return@launch
+                    }
+                    val fetched = fetchCards(neighbor) ?: continue
+                    if (fetched.first.any { isTargetVideo(it) }) {
+                        hitPage = neighbor
+                        hitCards = fetched.first
+                        hitHasMore = fetched.second
+                        break
+                    }
+                }
+            }
+
+            loading = false
+            if (!isHostShowing() || userNavigated || autoLocateGeneration != gen) return@launch
+            pendingAutoLocate = false
+            didAutoLocateVideo = true
+            onShowLoading(false)
+
+            val resolvedCards = hitCards
+            if (hitPage > 0 && resolvedCards != null) {
+                val targetIdx = resolvedCards.indexOfFirst { isTargetVideo(it) }.coerceAtLeast(0)
+                allLoadedVideos.clear()
+                allLoadedVideos.addAll(resolvedCards)
+                page = hitPage
+                hasMore = hitHasMore
+                jumpedFromPage1 = hitPage > 1
+                adapter.submitList(allLoadedVideos, append = false)
+                onUpdateAdaptiveSize()
+                focusCoordinator.pendingScrollTargetPos = targetIdx
+                recyclerView.scrollPositionToCenter(targetIdx)
+                focusCoordinator.focusRecyclerPositionAfterLayout(
+                    rv = recyclerView,
+                    targetPos = targetIdx,
+                    shouldContinue = { autoLocateGeneration == gen },
+                    onFocused = { maybeLoadMore() }
+                )
+            } else {
+                // Fall back cleanly to page 1 already in allLoadedVideos
+                adapter.submitList(allLoadedVideos, append = false)
+                onUpdateAdaptiveSize()
+                if (allLoadedVideos.isEmpty()) {
+                    onShowEmpty("暂无投稿视频")
+                } else {
+                    focusCoordinator.focusRecyclerPositionAfterLayout(
+                        rv = recyclerView,
+                        targetPos = 0,
+                        shouldContinue = { autoLocateGeneration == gen },
+                        onFocused = { maybeLoadMore() }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun binaryJumpToDateRange(
+        startSnap: VideoDateFilter.DateBound?,
+        endSnap: VideoDateFilter.DateBound?,
+        endSec: Long,
+        totalPages: Int
+    ) {
+        loading = true
+        scope.launch {
+            var lo = (page + 1).coerceAtMost(totalPages)
+            var hi = totalPages
+            var bestPage = -1
+            var bestCards: List<MediaCardItem>? = null
+            var bestHasMore = false
+            var probes = 0
+
+            while (lo <= hi && probes < MAX_BINARY_PROBES) {
+                if (!isHostShowing() || filterStart != startSnap || filterEnd != endSnap) {
+                    loading = false
+                    return@launch
+                }
+                probes++
+                val midPn = (lo + hi) / 2
+                val res = biliExtApi.fetchUserVideos(targetMid, midPn, PAGE_SIZE)
+                if (!res.ok || res.entries.isEmpty()) break
+                if (res.total > totalVideosCount) totalVideosCount = res.total
+                val cards = res.entries.map {
+                    MediaCardMapper.fromUserVideo(it, fallbackAuthor = displayNameProvider())
+                }
+                val lastSec = cards.lastOrNull { it.pubTimestampSec > 0L }?.pubTimestampSec ?: 0L
+                if (lastSec == 0L) break
+                if (lastSec <= endSec) {
+                    bestPage = midPn
+                    bestCards = cards
+                    bestHasMore = res.hasMore
+                    hi = midPn - 1
+                } else {
+                    lo = midPn + 1
+                }
+            }
+
+            loading = false
+            if (!isHostShowing() || filterStart != startSnap || filterEnd != endSnap) return@launch
+
+            val resolved = bestCards
+            if (bestPage > 0 && resolved != null) {
+                page = bestPage
+                hasMore = bestHasMore
+                jumpedFromPage1 = bestPage > 1
+                handlePageLoaded(resolved, append = false)
+            } else {
+                onShowLoading(false)
+                onShowEmpty(VideoDateFilter.emptyMessage(filterStart, filterEnd))
+            }
         }
     }
 
@@ -284,12 +446,9 @@ class ProfileVideosTabController(
             return
         }
 
-        // Silent multi-page auto-locate: hold off rendering until target video is found or window exhausted
+        // Silent auto-locate: check page 1 first, then binary-search by pubdate if deep in history
         if (pendingAutoLocate && !userNavigated && isTabActive()) {
-            val targetIdx = allLoadedVideos.indexOfFirst {
-                (currentBvid.isNotEmpty() && it.bvid == currentBvid) ||
-                    (currentAid > 0L && it.aid == currentAid)
-            }
+            val targetIdx = allLoadedVideos.indexOfFirst { isTargetVideo(it) }
             if (targetIdx >= 0) {
                 pendingAutoLocate = false
                 didAutoLocateVideo = true
@@ -307,6 +466,14 @@ class ProfileVideosTabController(
                 )
                 return
             }
+
+            val totalPages = computeTotalPages()
+            val oldestOnPage1 = cards.lastOrNull { it.pubTimestampSec > 0L }?.pubTimestampSec ?: 0L
+            if (!append && currentPubDateSec > 0L && oldestOnPage1 > currentPubDateSec && totalPages > 1) {
+                binaryLocateByPubDate(currentPubDateSec, totalPages)
+                return
+            }
+
             if (hasMore && page < MAX_AUTO_LOCATE_PAGES) {
                 onShowLoading(true)
                 onHideEmpty()
@@ -361,7 +528,9 @@ class ProfileVideosTabController(
     }
 
     companion object {
+        private const val PAGE_SIZE = 30
         private const val MAX_AUTO_LOCATE_PAGES = 6
         private const val MAX_FILTER_AUTO_FETCH_PAGES = 15
+        private const val MAX_BINARY_PROBES = 12
     }
 }

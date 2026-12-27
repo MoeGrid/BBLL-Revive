@@ -161,4 +161,45 @@ class BiliExtParsersTest {
         assertFalse(BiliExtParsers.parseDynamicVideoFeedUpsResponse("""{"code":-101}""").ok)
         assertFalse(BiliExtParsers.parseDynamicVideoFeedUpsResponse("").ok)
     }
+
+    @Test
+    fun parseUserVideosLegacyResponse_parsesPageCountHasMoreAndArchives() {
+        val json = """
+            {
+              "code": 0,
+              "data": {
+                "page": { "count": 3343, "pn": 1, "ps": 30 },
+                "archives": [
+                  {
+                    "aid": 652772688,
+                    "bvid": "BV1NY4y117LD",
+                    "pic": "http://i2.hdslb.com/bfs/archive/test.jpg",
+                    "title": "测试历史视频",
+                    "duration": 177,
+                    "pubdate": 1677748840,
+                    "author": { "mid": 1091922158, "name": "通利明堂" },
+                    "stat": { "view": 12345, "danmaku": 67 }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val res = BiliExtParsers.parseUserVideosLegacyResponse(json, page = 1, pageSize = 30)
+        assertTrue(res.ok)
+        assertEquals(3343, res.total)
+        assertTrue(res.hasMore)
+        assertEquals(1, res.entries.size)
+        val first = res.entries[0]
+        assertEquals("BV1NY4y117LD", first.bvid)
+        assertEquals(652772688L, first.aid)
+        assertEquals("通利明堂", first.author)
+        assertEquals("02:57", first.durationText)
+        assertEquals(1677748840L, first.createdSec)
+        assertEquals(12345L, first.playCount)
+        assertEquals(67L, first.danmakuCount)
+
+        val lastPage = BiliExtParsers.parseUserVideosLegacyResponse(json, page = 112, pageSize = 30)
+        assertTrue(lastPage.ok)
+        assertFalse(lastPage.hasMore)
+    }
 }

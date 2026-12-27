@@ -544,13 +544,29 @@ class BiliExtApi(private val networkManager: NetworkManager) {
             put("web_location", "1550101")
             put("order_avoided", "true")
         }
-        return executeGet(
+        val primary = executeGet(
             url = buildWbiUrl("https://api.bilibili.com/x/space/wbi/arc/search", params),
             referer = "https://space.bilibili.com/$mid/video",
             onHttpError = { UserVideosPageResult(ok = false, errorMessage = "投稿列表加载失败 (HTTP $it)") },
             onException = { UserVideosPageResult(ok = false, errorMessage = "投稿列表加载失败: ${it.message ?: "网络异常"}") },
             onSuccess = { BiliExtParsers.parseUserVideosResponse(it, safePage, safePs) }
         )
+        if (primary.ok) return primary
+
+        val fallbackUrl = "https://api.bilibili.com/x/space/arc/list".toHttpUrl().newBuilder()
+            .addQueryParameter("mid", mid.toString())
+            .addQueryParameter("pn", safePage.toString())
+            .addQueryParameter("ps", safePs.toString())
+            .build()
+            .toString()
+        val fallback = executeGet(
+            url = fallbackUrl,
+            referer = "https://space.bilibili.com/$mid/video",
+            onHttpError = { UserVideosPageResult(ok = false, errorMessage = primary.errorMessage.ifEmpty { "投稿列表加载失败 (HTTP $it)" }) },
+            onException = { UserVideosPageResult(ok = false, errorMessage = primary.errorMessage.ifEmpty { "投稿列表加载失败: ${it.message ?: "网络异常"}" }) },
+            onSuccess = { BiliExtParsers.parseUserVideosLegacyResponse(it, safePage, safePs) }
+        )
+        return if (fallback.ok) fallback else primary
     }
 
     /**
