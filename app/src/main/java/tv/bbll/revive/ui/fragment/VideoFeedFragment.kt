@@ -69,6 +69,12 @@ class VideoFeedFragment : Fragment() {
         recyclerView.layoutManager = grid
         recyclerView.setHasFixedSize(true)
         recyclerView.setItemViewCacheSize(16)
+        (recyclerView as? tv.bbll.revive.ui.view.GridFocusRecyclerView)?.onRequestLoadMore = {
+            if (!loading && supportsPagination()) {
+                page++
+                loadData(append = true)
+            }
+        }
 
         val supportsDelete = feedType == FeedType.HISTORY ||
             feedType == FeedType.FAVORITE ||
@@ -118,6 +124,7 @@ class VideoFeedFragment : Fragment() {
         loading = false
         page = 1
         tv.bbll.revive.ui.view.RefreshSpinnerOverlay.show(view)
+        (recyclerView as? tv.bbll.revive.ui.view.GridFocusRecyclerView)?.lastAdapterPos = 0
         recyclerView.scrollToPosition(0)
         loadData(append = false)
     }

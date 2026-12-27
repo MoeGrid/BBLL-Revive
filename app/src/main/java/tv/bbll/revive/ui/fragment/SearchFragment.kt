@@ -177,10 +177,16 @@ class SearchFragment : Fragment() {
 
         val dp = resources.displayMetrics.density
         val grid = GridLayoutManager(requireContext(), 4)
-        resultRecyclerView = RecyclerView(requireContext()).apply {
+        resultRecyclerView = tv.bbll.revive.ui.view.GridFocusRecyclerView(requireContext()).apply {
             layoutManager = grid
             setHasFixedSize(true)
             setItemViewCacheSize(16)
+            onRequestLoadMore = {
+                if (!searchLoading && searchHasMore && currentKeyword.isNotEmpty()) {
+                    searchPage++
+                    performSearch(currentKeyword, append = true)
+                }
+            }
             layoutParams = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(
                 0,
                 0

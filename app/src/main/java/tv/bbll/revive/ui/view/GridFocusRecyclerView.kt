@@ -26,6 +26,8 @@ class GridFocusRecyclerView @JvmOverloads constructor(
     var onRequestLoadMore: (() -> Unit)? = null
     var onRequestLoadNewer: (() -> Unit)? = null
     var trapLeftEdge: Boolean = false
+    var trapTopEdge: Boolean = false
+    var enableLinearVerticalNavigation: Boolean = false
     var onTopEdgeEscape: (() -> Unit)? = null
     var onRightEdgeFocusSearch: ((currentPos: Int) -> View?)? = null
     var onPositionFocused: ((pos: Int) -> Unit)? = null
@@ -42,11 +44,115 @@ class GridFocusRecyclerView @JvmOverloads constructor(
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val grid = layoutManager as? GridLayoutManager
-        if (grid != null && event.action == KeyEvent.ACTION_DOWN && handleGridKeyDown(grid, event)) {
-            return true
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val grid = layoutManager as? GridLayoutManager
+            if (grid != null) {
+                if (handleGridKeyDown(grid, event)) return true
+            } else {
+                val lm = layoutManager as? LinearLayoutManager
+                if (lm != null && lm.orientation == VERTICAL) {
+                    if (enableLinearVerticalNavigation) {
+                        if (handleLinearVerticalKeyDown(event)) return true
+                    } else if (event.repeatCount > 0 &&
+                        (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)
+                    ) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastRepeatNavMs < 85L) return true
+                        lastRepeatNavMs = now
+                    }
+                }
+            }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleLinearVerticalKeyDown(event: KeyEvent, now: Long = System.currentTimeMillis()): Boolean {
+        val isDirectionKey = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT -> true
+            else -> false
+        }
+        if (!isDirectionKey) return false
+
+        val count = adapter?.itemCount ?: 0
+        if (count <= 0) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                val escape = onTopEdgeEscape
+                if (escape != null) {
+                    escape.invoke()
+                    return true
+                }
+                return trapTopEdge
+            }
+            return event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+                event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                trapLeftEdge
+        }
+
+        val focused = findFocus()
+        val currentPos = if (focused != null && focused !== this) {
+            findContainingViewHolder(focused)?.bindingAdapterPosition
+                ?.takeIf { it != NO_POSITION }
+                ?: lastAdapterPos
+        } else {
+            lastAdapterPos
+        }.coerceIn(0, count - 1)
+
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (currentPos >= count - 4) {
+                    onRequestLoadMore?.invoke()
+                }
+                if (event.repeatCount > 0) {
+                    if (now - lastRepeatNavMs < 85L) return true
+                    lastRepeatNavMs = now
+                }
+                val nextPos = (currentPos + 1).coerceAtMost(count - 1)
+                if (nextPos != currentPos) {
+                    moveFocusToPosition(nextPos)
+                } else {
+                    onRequestLoadMore?.invoke()
+                    val vh = findViewHolderForAdapterPosition(currentPos)
+                    if (vh != null && vh.itemView.bottom > height - paddingBottom) {
+                        scrollBy(0, vh.itemView.bottom - (height - paddingBottom))
+                    }
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (currentPos <= 2) {
+                    onRequestLoadNewer?.invoke()
+                }
+                if (currentPos == 0) {
+                    if (event.repeatCount > 0) return true
+                    val escape = onTopEdgeEscape
+                    if (escape != null) {
+                        escape.invoke()
+                        return true
+                    }
+                    return trapTopEdge
+                }
+                if (event.repeatCount > 0) {
+                    if (now - lastRepeatNavMs < 85L) return true
+                    lastRepeatNavMs = now
+                }
+                moveFocusToPosition(currentPos - 1)
+                true
+            }
+
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                val rightTarget = onRightEdgeFocusSearch?.invoke(currentPos)
+                rightTarget?.requestFocus()
+                true
+            }
+
+            KeyEvent.KEYCODE_DPAD_LEFT -> trapLeftEdge
+
+            else -> false
+        }
     }
 
     /**
@@ -160,7 +266,8 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         val next = super.focusSearch(focused, direction)
         val shouldTrap = direction == View.FOCUS_DOWN ||
             direction == View.FOCUS_RIGHT ||
-            (trapLeftEdge && direction == View.FOCUS_LEFT)
+            (trapLeftEdge && direction == View.FOCUS_LEFT) ||
+            (trapTopEdge && direction == View.FOCUS_UP)
         if (focused != null && shouldTrap) {
             if (next == null || !isInsideSelf(next)) {
                 if (direction == View.FOCUS_RIGHT) {

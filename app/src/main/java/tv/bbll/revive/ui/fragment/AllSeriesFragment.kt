@@ -102,6 +102,17 @@ class AllSeriesFragment : Fragment() {
         val glm = GridLayoutManager(requireContext(), 6)
         recyclerView.layoutManager = glm
         recyclerView.setItemViewCacheSize(18)
+        (recyclerView as? tv.bbll.revive.ui.view.GridFocusRecyclerView)?.apply {
+            onRequestLoadMore = {
+                if (!isLoading && hasMore) {
+                    currentPage++
+                    loadSeries(reset = false)
+                }
+            }
+            onRightEdgeFocusSearch = {
+                filterRecyclerView.getChildAt(0) ?: filterRecyclerView
+            }
+        }
         gridAdapter = SeriesGridAdapter(
             onItemClick = { item -> openSeriesItem(item) },
             onItemFocused = { setFilterExpanded(false) }

@@ -128,6 +128,12 @@ class LiveFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
             recyclerView.layoutManager = grid
             recyclerView.setHasFixedSize(true)
             recyclerView.setItemViewCacheSize(16)
+            (recyclerView as? tv.bbll.revive.ui.view.GridFocusRecyclerView)?.onRequestLoadMore = {
+                if (!loading && hasMore) {
+                    page++
+                    loadRooms(append = true)
+                }
+            }
 
             adapter = VideoGridAdapter { item ->
                 (activity as? MainActivity)?.openLivePlayer(

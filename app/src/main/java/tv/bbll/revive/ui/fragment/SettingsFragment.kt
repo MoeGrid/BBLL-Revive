@@ -69,6 +69,10 @@ class SettingsFragment : Fragment() {
         recyclerView = view.findViewById(R.id.recyclerViewSetting)
         aboutContainer = view.findViewById(R.id.container_about)
         recyclerView.layoutManager = LinearLayoutManager(requireContext())
+        (recyclerView as? tv.bbll.revive.ui.view.GridFocusRecyclerView)?.apply {
+            enableLinearVerticalNavigation = true
+            trapTopEdge = true
+        }
         adapter = SettingAdapter(currentRows)
         recyclerView.adapter = adapter
 
@@ -200,6 +204,7 @@ class SettingsFragment : Fragment() {
 
         currentRows.clear()
         currentRows.addAll(sectionBuilder.buildRows(section))
+        (recyclerView as? tv.bbll.revive.ui.view.GridFocusRecyclerView)?.lastAdapterPos = 0
         adapter.notifyDataSetChanged()
         if (section == SettingSection.COMMON) loadCacheSizeAsync()
         if (section == SettingSection.DEVICE && (cachedDeviceCap == null || cachedLanIp == null)) {

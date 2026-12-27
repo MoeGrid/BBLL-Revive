@@ -74,6 +74,12 @@ class DynamicFragment : Fragment(), Refreshable {
 
         val leftLayoutManager = LinearLayoutManager(requireContext())
         leftRecycler.layoutManager = leftLayoutManager
+        (leftRecycler as? GridFocusRecyclerView)?.apply {
+            enableLinearVerticalNavigation = true
+            trapTopEdge = true
+            onRequestLoadMore = { upListLoader.loadNextFollowingPage() }
+            onRightEdgeFocusSearch = { rightRecycler.getChildAt(0) ?: rightRecycler }
+        }
 
         upListLoader = DynamicUpListLoader(
             scopeProvider = { viewLifecycleOwner.lifecycleScope },
