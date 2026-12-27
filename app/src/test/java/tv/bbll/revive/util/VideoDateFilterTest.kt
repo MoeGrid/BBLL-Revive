@@ -64,4 +64,51 @@ class VideoDateFilterTest {
         val endYears = VideoDateFilter.buildYearOptions(loaded, hasMore = false, isEndBound = true, currentYear = 2026)
         assertTrue(endYears[0].label.contains("现在"))
     }
+
+    @Test
+    fun dayBoundsAndOptions_workForExactDatesAndLeapYears() {
+        assertEquals(29, VideoDateFilter.daysInMonth(2024, 2))
+        assertEquals(28, VideoDateFilter.daysInMonth(2025, 2))
+
+        val mar01 = cnEpochSec(2023, 3, 1)
+        val mar02 = cnEpochSec(2023, 3, 2)
+        val mar05 = cnEpochSec(2023, 3, 5)
+        val mar06 = cnEpochSec(2023, 3, 6)
+
+        val start = VideoDateFilter.DateBound(2023, 3, 2)
+        val end = VideoDateFilter.DateBound(2023, 3, 5)
+        assertFalse(VideoDateFilter.matchesRange(mar01, start, end))
+        assertTrue(VideoDateFilter.matchesRange(mar02, start, end))
+        assertTrue(VideoDateFilter.matchesRange(mar05, start, end))
+        assertFalse(VideoDateFilter.matchesRange(mar06, start, end))
+
+        assertEquals("2023年3月2日", VideoDateFilter.formatStartBound(start))
+        assertEquals("2023年3月5日", VideoDateFilter.formatEndBound(end))
+        assertEquals("2023.3.2 - 2023.3.5 ▾", VideoDateFilter.rangeButtonLabel(start, end))
+        assertEquals("2023.3.2 ▾", VideoDateFilter.rangeButtonLabel(start, start))
+
+        val dayOpts = VideoDateFilter.buildDayOptions(
+            year = 2023,
+            month = 3,
+            loadedTimestamps = listOf(mar02, mar05),
+            hasMore = false,
+            isEndBound = false,
+            nowYmd = VideoDateFilter.YearMonthDay(2026, 12, 27)
+        )
+        assertEquals(listOf(null, 2, 5), dayOpts.map { it.day })
+        assertTrue(dayOpts[0].label.contains("3月1日"))
+        assertTrue(dayOpts[1].label.contains("2日"))
+
+        val allDaysWithMore = VideoDateFilter.buildDayOptions(
+            year = 2026,
+            month = 12,
+            loadedTimestamps = emptyList(),
+            hasMore = true,
+            isEndBound = true,
+            nowYmd = VideoDateFilter.YearMonthDay(2026, 12, 27)
+        )
+        // null + 1..27 = 28 entries
+        assertEquals(28, allDaysWithMore.size)
+        assertEquals(27, allDaysWithMore.last().day)
+    }
 }
