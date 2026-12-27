@@ -39,6 +39,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
     var lastAdapterPos: Int = 0
     private var lastRepeatNavMs: Long = 0L
     private var suppressAutoScrollOnFocus: Boolean = false
+    private var focusMoveGeneration: Int = 0
 
     override fun requestChildRectangleOnScreen(child: View, rect: Rect, immediate: Boolean): Boolean {
         if (suppressAutoScrollOnFocus) return false
@@ -342,6 +343,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         val count = adapter?.itemCount ?: 0
         if (count <= 0) return
         val safePos = targetPos.coerceIn(0, count - 1)
+        val moveGen = ++focusMoveGeneration
         lastAdapterPos = safePos
         onPositionFocused?.invoke(safePos)
 
@@ -368,6 +370,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
             targetPos = safePos,
             attempt = 0,
             isAlive = aliveCheck,
+            shouldContinue = { focusMoveGeneration == moveGen },
             alignBottom = movingDown
         )
     }
@@ -380,11 +383,17 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         val count = adapter?.itemCount ?: 0
         if (count <= 0) return
         val safePos = targetPos.coerceIn(0, count - 1)
+        val moveGen = ++focusMoveGeneration
         lastAdapterPos = safePos
         onPositionFocused?.invoke(safePos)
 
         val approxRowH = getChildAt(0)?.height?.takeIf { it > 0 } ?: (height / 3).coerceAtLeast(1)
-        val lookahead = (approxRowH * 0.35f).toInt().coerceIn(0, (height / 5).coerceAtLeast(0))
+        // Use existing clipToPadding=false padding as natural lookahead so the next row stays
+        // attached (vh != null) while keeping steady-state downward alignment identical
+        // to the clamped page-end alignment across all screen densities.
+        val minPeekPx = (8f * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        val topLookahead = if (paddingTop >= minPeekPx) 0 else minPeekPx
+        val bottomLookahead = if (paddingBottom >= minPeekPx) 0 else minPeekPx
         val span = (layoutManager as? GridLayoutManager)?.spanCount?.coerceAtLeast(1) ?: 1
         val isFirstRow = safePos < span
 
@@ -393,10 +402,8 @@ class GridFocusRecyclerView @JvmOverloads constructor(
             val itemView = vh.itemView
             requestFocusWithoutAutoScroll(itemView)
             stopScroll()
-            val minTop = paddingTop + if (!movingDown && !isFirstRow) lookahead else 0
-            // Always keep consistent lookahead on downward scroll (RecyclerView naturally clamps
-            // at the true end of the list), preventing layout jumps as new pages append.
-            val maxBottom = height - paddingBottom - if (movingDown) lookahead else 0
+            val minTop = paddingTop + if (!movingDown && !isFirstRow) topLookahead else 0
+            val maxBottom = height - paddingBottom - if (movingDown) bottomLookahead else 0
             if (itemView.top < minTop) {
                 scrollBy(0, itemView.top - minTop)
             } else if (itemView.bottom > maxBottom) {
@@ -409,13 +416,17 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         onPendingScrollTargetChanged?.invoke(safePos)
         holdFocusOnSelf()
         val lm = layoutManager as? LinearLayoutManager
-        if (lm != null && height > 0) {
-            val targetTop = if (movingDown) {
-                (height - paddingBottom - lookahead - approxRowH).coerceAtLeast(paddingTop)
+        val targetTopOffset = if (lm != null && height > 0) {
+            if (movingDown) {
+                (height - paddingBottom - bottomLookahead - approxRowH).coerceAtLeast(paddingTop)
             } else {
-                paddingTop + if (!isFirstRow) lookahead else 0
+                paddingTop + if (!isFirstRow) topLookahead else 0
             }
-            lm.scrollToPositionWithOffset(safePos, targetTop)
+        } else {
+            null
+        }
+        if (lm != null && targetTopOffset != null) {
+            lm.scrollToPositionWithOffset(safePos, targetTopOffset)
         } else {
             scrollToPosition(safePos)
         }
@@ -423,7 +434,9 @@ class GridFocusRecyclerView @JvmOverloads constructor(
             targetPos = safePos,
             attempt = 0,
             isAlive = aliveCheck,
+            shouldContinue = { focusMoveGeneration == moveGen },
             alignBottom = movingDown,
+            targetTopOffset = targetTopOffset,
             onPendingScrollEnd = { onPendingScrollTargetChanged?.invoke(NO_POSITION) },
             onFocused = if (safePos == count - 1) {
                 { onRequestLoadMore?.invoke() }
@@ -444,6 +457,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         val count = adapter?.itemCount ?: 0
         if (count <= 0) return
         val safePos = targetPos.coerceIn(0, count - 1)
+        val moveGen = ++focusMoveGeneration
         lastAdapterPos = safePos
         onPositionFocused?.invoke(safePos)
 
@@ -478,6 +492,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
             targetPos = safePos,
             attempt = 0,
             isAlive = aliveCheck,
+            shouldContinue = { focusMoveGeneration == moveGen },
             alignBottom = effectiveAlignBottom,
             onPendingScrollEnd = {
                 onPendingScrollTargetChanged?.invoke(NO_POSITION)
@@ -497,6 +512,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         isAlive: () -> Boolean = { isAttachedToWindow },
         shouldContinue: () -> Boolean = { true },
         alignBottom: Boolean = false,
+        targetTopOffset: Int? = null,
         onPendingScrollEnd: (() -> Unit)? = null,
         onFocused: (() -> Unit)? = null
     ) {
@@ -513,10 +529,14 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                 onPendingScrollEnd?.invoke()
                 lastAdapterPos = safePos
                 onPositionFocused?.invoke(safePos)
-                vh.itemView.requestFocus()
+                requestFocusWithoutAutoScroll(vh.itemView)
+                stopScroll()
                 onFocused?.invoke()
             } else if (attempt < 10) {
-                if (alignBottom) {
+                val lm = layoutManager as? LinearLayoutManager
+                if (lm != null && targetTopOffset != null) {
+                    lm.scrollToPositionWithOffset(safePos, targetTopOffset)
+                } else if (alignBottom) {
                     scrollToPosition(safePos)
                 } else {
                     scrollPositionToCenter(safePos)
@@ -527,12 +547,15 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                     isAlive = isAlive,
                     shouldContinue = shouldContinue,
                     alignBottom = alignBottom,
+                    targetTopOffset = targetTopOffset,
                     onPendingScrollEnd = onPendingScrollEnd,
                     onFocused = onFocused
                 )
             } else {
                 onPendingScrollEnd?.invoke()
-                getChildAt((childCount - 1).takeIf { alignBottom } ?: 0)?.requestFocus()
+                getChildAt((childCount - 1).takeIf { alignBottom } ?: 0)?.let {
+                    requestFocusWithoutAutoScroll(it)
+                }
                 onFocused?.invoke()
             }
         }
