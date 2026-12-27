@@ -540,6 +540,18 @@ class SettingsFragment : Fragment() {
                                 showSection(4)
                             }
                         }
+                    },
+                    SettingRow("重置日志设置", "恢复默认克制配置") {
+                        showOptionDialog("重置日志设置", listOf("确认重置", "取消"), 0) { idx ->
+                            if (idx == 0) {
+                                appPrefs.logMinLevel = "E"
+                                appPrefs.logRecordHttp = false
+                                appPrefs.logMaxEntries = 500
+                                AppLog.applyConfig(appPrefs.logMinLevel, appPrefs.logMaxEntries, appPrefs.logRecordHttp)
+                                Toast.makeText(ctx, "已重置为默认日志设置", Toast.LENGTH_SHORT).show()
+                                showSection(4)
+                            }
+                        }
                     }
                 )
             }
