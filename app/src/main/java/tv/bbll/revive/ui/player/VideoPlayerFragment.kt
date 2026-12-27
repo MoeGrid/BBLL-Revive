@@ -19,22 +19,17 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
+import org.koin.android.ext.android.inject
 import tv.bbll.revive.AppState
 import tv.bbll.revive.R
 import tv.bbll.revive.cast.CastPlaybackState
 import tv.bbll.revive.data.prefs.AppPreferences
-import tv.bbll.revive.model.live.LivePlayUrlDataModel
 import tv.bbll.revive.model.player.PlayInfoModel
-import tv.bbll.revive.model.player.WatchingTotalNumberModel
 import tv.bbll.revive.model.series.EpisodesDetailModel
 import tv.bbll.revive.model.video.VideoModel
 import tv.bbll.revive.model.video.detail.VideoDetailModel
-import tv.bbll.revive.model.video.quality.FnvalGenerator
-import tv.bbll.revive.model.video.quality.VideoQuality
 import tv.bbll.revive.network.BiliExtApi
-import tv.bbll.revive.network.NetResultCallback
 import tv.bbll.revive.network.NetworkManager
-import tv.bbll.revive.network.response.BaseResponse
 import tv.bbll.revive.ui.MainActivity
 import tv.bbll.revive.ui.dialog.TvDialogs
 import tv.bbll.revive.ui.dialog.UserProfileDialog
@@ -42,7 +37,6 @@ import tv.bbll.revive.ui.dialog.VideoActionDialog
 import tv.bbll.revive.ui.view.exoplayer.MyPlayerView
 import tv.bbll.revive.util.FormatUtils
 import tv.bbll.revive.util.VideoStaffHelper
-import org.koin.android.ext.android.inject
 
 @OptIn(UnstableApi::class)
 class VideoPlayerFragment : Fragment() {
@@ -56,6 +50,9 @@ class VideoPlayerFragment : Fragment() {
     private lateinit var debugContainer: View
     private lateinit var debugText: TextView
     private lateinit var bottomProgressBar: ProgressBar
+    private lateinit var streamLoader: PlayerStreamLoader
+    private lateinit var heartbeatReporter: PlayerHeartbeatReporter
+    private val castStateController = PlayerCastStateController()
 
     private var exoPlayer: ExoPlayer? = null
     private var danmakuController: PlayerDanmakuController? = null
@@ -94,20 +91,15 @@ class VideoPlayerFragment : Fragment() {
     private var selectedSpeed: Float = 1.0f
     private var selectedScreenRatio: String = "自适应"
     private var repeatMode: Int = 0 // 0=order, 1=loop one, 2=stop after play
-    @Volatile
-    private var cachedCastState: CastPlaybackState = CastPlaybackState(status = CastPlaybackState.STATUS_LOADING)
 
     private val handler = Handler(Looper.getMainLooper())
     private var pendingSeekTargetMs: Long = -1L
     private var pendingSeekDeltaSec: Int = 0
-    private var playStartTsSec: Long = System.currentTimeMillis() / 1000L
-    private var initialHistoryReportedForCid: Long = 0L
-    private var lastHeartbeatElapsedMs: Long = 0L
     private val heartbeatTicker = object : Runnable {
         override fun run() {
             val p = exoPlayer
             if (!isLive && p != null && p.isPlaying) {
-                reportProgress(p.currentPosition / 1000L, force = false)
+                heartbeatReporter.reportProgress(p.currentPosition / 1000L, force = false)
             }
             handler.postDelayed(this, 15_000L)
         }
@@ -123,7 +115,7 @@ class VideoPlayerFragment : Fragment() {
             exoPlayer?.seekTo(target)
             danmakuController?.seekTo(target)
             if (!isLive) {
-                reportProgress(target / 1000L, force = false)
+                heartbeatReporter.reportProgress(target / 1000L, force = false)
             }
         }
         handler.removeCallbacks(hideSeekHudRunnable)
@@ -163,6 +155,26 @@ class VideoPlayerFragment : Fragment() {
         debugText = view.findViewById(R.id.text_debug)
         bottomProgressBar = view.findViewById(R.id.bottom_progress_bar)
 
+        streamLoader = PlayerStreamLoader(
+            networkManager = networkManager,
+            isHostAlive = { isAdded }
+        )
+        heartbeatReporter = PlayerHeartbeatReporter(
+            networkManager = networkManager,
+            appState = appState,
+            isLiveProvider = { isLive },
+            mediaProvider = {
+                PlayerHeartbeatReporter.MediaSnapshot(
+                    aid = currentAid,
+                    bvid = currentBvid,
+                    cid = currentCid,
+                    epId = currentEpId,
+                    seasonId = currentSeasonId,
+                    title = currentTitle
+                )
+            }
+        )
+
         debugContainer.visibility = if (appPrefs.showDebug) View.VISIBLE else View.GONE
         bottomProgressBar.max = 10000
         bottomProgressBar.visibility = if (appPrefs.showBottomProgressBar) View.VISIBLE else View.GONE
@@ -196,6 +208,11 @@ class VideoPlayerFragment : Fragment() {
         initDanmaku()
         initSettingsMenu()
         initControls()
+        initSubControllers(view)
+        startInitialPlayback()
+    }
+
+    private fun initSubControllers(view: View) {
         highEnergyBarController = HighEnergyBarController(
             curveView = playerView.controller.highEnergyProgress,
             scope = viewLifecycleOwner.lifecycleScope,
@@ -260,14 +277,20 @@ class VideoPlayerFragment : Fragment() {
                 configure(appPrefs.defaultSubtitle, appPrefs.subtitleFontSize)
             }
         }
+    }
 
+    private fun startInitialPlayback() {
         if (isLive && liveRoomId > 0L) {
             loadLiveStream(liveRoomId)
         } else if (currentEpId > 0L) {
-            loadPgcPlayUrl(currentEpId, currentSeasonId.takeIf { it > 0L }, currentCid.takeIf { it > 0L }, currentAid.takeIf { it > 0L })
+            loadPgcPlayUrl(
+                currentEpId,
+                currentSeasonId.takeIf { it > 0L },
+                currentCid.takeIf { it > 0L },
+                currentAid.takeIf { it > 0L }
+            )
         } else if (currentCid > 0L) {
             loadVideoPlayUrl(currentAid.takeIf { it > 0L }, currentBvid.takeIf { it.isNotEmpty() }, currentCid)
-            // Also fetch video detail & related videos in background for instant open
             loadVideoDetail(autoPlayIfMissingCid = false)
             relatedController?.preload()
         } else if (currentBvid.isNotEmpty() || currentAid > 0L) {
@@ -289,17 +312,11 @@ class VideoPlayerFragment : Fragment() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     danmakuController?.syncPlaybackState(seekToPlayer = true)
-                    if (!isLive) {
-                        if (currentCid > 0L && initialHistoryReportedForCid != currentCid) {
-                            initialHistoryReportedForCid = currentCid
-                            playStartTsSec = System.currentTimeMillis() / 1000L
-                            reportProgress(player.currentPosition / 1000L, force = true)
-                        }
-                    }
+                    heartbeatReporter.reportInitialIfNeeded(currentCid, player.currentPosition / 1000L)
                 } else {
                     danmakuController?.pause()
                     if (!isLive && player.currentPosition > 0L) {
-                        reportProgress(player.currentPosition / 1000L, force = false)
+                        heartbeatReporter.reportProgress(player.currentPosition / 1000L, force = false)
                     }
                 }
                 refreshCastStateSnapshot()
@@ -308,7 +325,7 @@ class VideoPlayerFragment : Fragment() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 refreshCastStateSnapshot()
                 if (playbackState == Player.STATE_ENDED && !isLive) {
-                    reportProgress(player.duration / 1000L, force = true)
+                    heartbeatReporter.reportProgress(player.duration / 1000L, force = true)
                     if (repeatMode == 0 && handleContinuationOnEnded()) {
                         return
                     }
@@ -363,10 +380,7 @@ class VideoPlayerFragment : Fragment() {
                 }
                 override fun getSelectedSpeed(): Float = selectedSpeed
                 override fun onSpeedSelected(speed: Float) {
-                    selectedSpeed = speed
-                    exoPlayer?.setPlaybackParameters(PlaybackParameters(selectedSpeed))
-                    danmakuController?.setPlaybackSpeed(selectedSpeed)
-                    playerView.controller.updateSpeedButton(selectedSpeed)
+                    applyPlaybackSpeed(speed, refreshDanmakuConfig = false)
                 }
                 override fun getSelectedScreenRatio(): String = selectedScreenRatio
                 override fun onScreenRatioSelected(ratio: String) {
@@ -398,6 +412,18 @@ class VideoPlayerFragment : Fragment() {
                 }
             }
         )
+    }
+
+    private fun applyPlaybackSpeed(speed: Float, refreshDanmakuConfig: Boolean) {
+        selectedSpeed = speed
+        exoPlayer?.setPlaybackParameters(PlaybackParameters(selectedSpeed))
+        danmakuController?.setPlaybackSpeed(selectedSpeed)
+        if (refreshDanmakuConfig) {
+            danmakuController?.refreshConfig(speedChanged = true)
+        }
+        if (::playerView.isInitialized) {
+            playerView.controller.updateSpeedButton(selectedSpeed)
+        }
     }
 
     private fun applyScreenRatio(ratio: String) {
@@ -437,7 +463,7 @@ class VideoPlayerFragment : Fragment() {
             exoPlayer?.seekTo(targetMs)
             danmakuController?.seekTo(targetMs)
             if (!isLive) {
-                reportProgress(targetMs / 1000L, force = false)
+                heartbeatReporter.reportProgress(targetMs / 1000L, force = false)
             }
             refreshCastStateSnapshot()
         }
@@ -491,20 +517,12 @@ class VideoPlayerFragment : Fragment() {
         ctrl.buttonSpeed.setOnClickListener {
             val curIdx = quickSpeeds.indexOfFirst { kotlin.math.abs(it - selectedSpeed) < 0.01f }
             val nextSpeed = quickSpeeds[(curIdx + 1) % quickSpeeds.size]
-            selectedSpeed = nextSpeed
-            exoPlayer?.setPlaybackParameters(PlaybackParameters(selectedSpeed))
-            danmakuController?.setPlaybackSpeed(selectedSpeed)
-            danmakuController?.refreshConfig(speedChanged = true)
-            ctrl.updateSpeedButton(selectedSpeed)
+            applyPlaybackSpeed(nextSpeed, refreshDanmakuConfig = true)
             Toast.makeText(requireContext(), "倍速: ${ctrl.textSpeedBadge.text}", Toast.LENGTH_SHORT).show()
             ctrl.resetAutoHide()
         }
         ctrl.buttonSpeed.setOnLongClickListener {
-            selectedSpeed = 1.0f
-            exoPlayer?.setPlaybackParameters(PlaybackParameters(1.0f))
-            danmakuController?.setPlaybackSpeed(1.0f)
-            danmakuController?.refreshConfig(speedChanged = true)
-            ctrl.updateSpeedButton(1.0f)
+            applyPlaybackSpeed(1.0f, refreshDanmakuConfig = true)
             Toast.makeText(requireContext(), "已恢复原速 (1.0x)", Toast.LENGTH_SHORT).show()
             ctrl.resetAutoHide()
             true
@@ -597,71 +615,51 @@ class VideoPlayerFragment : Fragment() {
     }
 
     private fun loadVideoDetail(autoPlayIfMissingCid: Boolean) {
-        networkManager.getVideoDetail(
-            currentAid.takeIf { it > 0L },
-            currentBvid.takeIf { it.isNotEmpty() },
-            object : NetResultCallback<BaseResponse<VideoDetailModel>> {
-                override fun onResponse(response: BaseResponse<VideoDetailModel>?) {
-                    if (!isAdded) return
-                    val detail = response?.data ?: return
-                    currentVideoDetail = detail
-                    val viewInfo = detail.view
-                    if (viewInfo != null) {
-                        if (currentTitle.isEmpty()) currentTitle = viewInfo.title
-                        if (currentAid == 0L) currentAid = viewInfo.aid
-                        if (currentBvid.isEmpty()) currentBvid = viewInfo.bvid
-                        if (currentCid == 0L) currentCid = viewInfo.cid
-                        viewInfo.owner?.let { owner ->
-                            if (currentUpName.isEmpty()) currentUpName = owner.name.orEmpty()
-                            if (!owner.mid.isNullOrEmpty()) currentUpMid = owner.mid
-                            if (!owner.face.isNullOrEmpty()) currentUpFace = owner.face
-                        }
-                        currentStaff = VideoStaffHelper.resolveStaff(viewInfo)
-                        currentViewCount = viewInfo.stat?.view ?: 0L
-                        currentPubDate = viewInfo.pubdate
-                        playerView.controller.textTitle.text = currentTitle
-                        updatePlayerSubtitle()
-                        updatePlayerMetadata()
-                        if (currentCid > 0L) {
-                            fetchWatchingNumber()
-                        }
+        streamLoader.loadVideoDetail(
+            aid = currentAid.takeIf { it > 0L },
+            bvid = currentBvid.takeIf { it.isNotEmpty() },
+            onDetail = { detail ->
+                currentVideoDetail = detail
+                val viewInfo = detail.view
+                if (viewInfo != null) {
+                    if (currentTitle.isEmpty()) currentTitle = viewInfo.title
+                    if (currentAid == 0L) currentAid = viewInfo.aid
+                    if (currentBvid.isEmpty()) currentBvid = viewInfo.bvid
+                    if (currentCid == 0L) currentCid = viewInfo.cid
+                    viewInfo.owner?.let { owner ->
+                        if (currentUpName.isEmpty()) currentUpName = owner.name.orEmpty()
+                        if (!owner.mid.isNullOrEmpty()) currentUpMid = owner.mid
+                        if (!owner.face.isNullOrEmpty()) currentUpFace = owner.face
                     }
-                    if (autoPlayIfMissingCid) {
-                        if (currentCid > 0L) {
-                            loadVideoPlayUrl(currentAid.takeIf { it > 0L }, currentBvid.takeIf { it.isNotEmpty() }, currentCid)
-                        } else {
-                            playerView.showError("无法获取视频 CID")
+                    currentStaff = VideoStaffHelper.resolveStaff(viewInfo)
+                    currentViewCount = viewInfo.stat?.view ?: 0L
+                    currentPubDate = viewInfo.pubdate
+                    playerView.controller.textTitle.text = currentTitle
+                    updatePlayerSubtitle()
+                    updatePlayerMetadata()
+                    if (currentCid > 0L) {
+                        streamLoader.fetchWatchingNumber(
+                            aid = currentAid.takeIf { it > 0L },
+                            bvid = currentBvid.takeIf { it.isNotEmpty() },
+                            cid = currentCid
+                        ) { total ->
+                            currentWatchingTotal = total
+                            updatePlayerSubtitle()
                         }
                     }
                 }
-
-                override fun onFailure(th: Throwable?) {
-                    if (!isAdded) return
-                    if (autoPlayIfMissingCid) {
-                        playerView.showError("获取视频详情失败: ${th?.message}")
+                if (autoPlayIfMissingCid) {
+                    if (currentCid > 0L) {
+                        loadVideoPlayUrl(currentAid.takeIf { it > 0L }, currentBvid.takeIf { it.isNotEmpty() }, currentCid)
+                    } else {
+                        playerView.showError("无法获取视频 CID")
                     }
                 }
-            }
-        )
-    }
-
-    private fun fetchWatchingNumber() {
-        if (currentCid <= 0L) return
-        networkManager.getWatchingNumber(
-            currentAid.takeIf { it > 0L },
-            currentBvid.takeIf { it.isNotEmpty() },
-            currentCid,
-            object : NetResultCallback<BaseResponse<WatchingTotalNumberModel>> {
-                override fun onResponse(response: BaseResponse<WatchingTotalNumberModel>?) {
-                    if (!isAdded) return
-                    val total = response?.data?.total.orEmpty()
-                    if (total.isNotEmpty()) {
-                        currentWatchingTotal = total
-                        updatePlayerSubtitle()
-                    }
+            },
+            onError = { msg ->
+                if (autoPlayIfMissingCid) {
+                    playerView.showError(msg)
                 }
-
-                override fun onFailure(th: Throwable?) {}
             }
         )
     }
@@ -732,106 +730,61 @@ class VideoPlayerFragment : Fragment() {
             loadPgcPlayUrl(currentEpId, currentSeasonId.takeIf { it > 0L }, cid.takeIf { it > 0L }, aid)
             return
         }
-        val vq = VideoQuality.entries.firstOrNull { it.code == selectedQuality } ?: VideoQuality.Q1080P
-        val fnval = FnvalGenerator.getFnval(vq)
-        networkManager.getVideoPlayInfo(
-            aid,
-            bvid,
-            cid,
-            selectedQuality,
-            fnval,
-            1,
-            object : NetResultCallback<BaseResponse<PlayInfoModel>> {
-                override fun onResponse(response: BaseResponse<PlayInfoModel>?) {
-                    if (!isAdded) return
-                    val info = response?.data
-                    if (info == null) {
-                        playerView.showError("获取播放地址失败: ${response?.message ?: "空响应"}")
-                        return
-                    }
-                    currentPlayInfo = info
-                    playDashOrDurl(info)
-                    loadDanmaku(cid)
-                    subtitleController?.load(aid, bvid, cid)
-                    highEnergyBarController?.load(cid, appPrefs.showHighEnergyProgress)
-                    skipClipController?.bindVideo(cid, info.getClip_info_list())
-                }
-
-                override fun onFailure(th: Throwable?) {
-                    if (!isAdded) return
-                    playerView.showError("获取播放地址失败: ${th?.message}")
-                }
-            }
+        streamLoader.loadVodPlayInfo(
+            aid = aid,
+            bvid = bvid,
+            cid = cid,
+            selectedQuality = selectedQuality,
+            onSuccess = { info ->
+                currentPlayInfo = info
+                playDashOrDurl(info)
+                loadDanmaku(cid)
+                subtitleController?.load(aid, bvid, cid)
+                highEnergyBarController?.load(cid, appPrefs.showHighEnergyProgress)
+                skipClipController?.bindVideo(cid, info.getClip_info_list())
+            },
+            onError = { msg -> playerView.showError(msg) }
         )
     }
 
     private fun loadPgcPlayUrl(epId: Long, seasonId: Long?, cid: Long?, aid: Long?) {
-        val vq = VideoQuality.entries.firstOrNull { it.code == selectedQuality } ?: VideoQuality.Q1080P
-        val fnval = FnvalGenerator.getFnval(vq)
-        networkManager.getVideoPlayPgcInfo(
-            aid,
-            currentBvid.takeIf { it.isNotEmpty() },
-            epId,
-            cid,
-            selectedQuality,
-            fnval,
-            1,
-            object : NetResultCallback<tv.bbll.revive.network.response.Base2Response<PlayInfoModel>> {
-                override fun onResponse(response: tv.bbll.revive.network.response.Base2Response<PlayInfoModel>?) {
-                    if (!isAdded) return
-                    val info = response?.result
-                    if (info == null) {
-                        playerView.showError("获取番剧播放地址失败: ${response?.message ?: "空响应"}")
-                        return
-                    }
-                    currentPlayInfo = info
-                    playDashOrDurl(info)
-                    if (cid != null && cid > 0L) {
-                        loadDanmaku(cid)
-                        subtitleController?.load(aid, currentBvid.takeIf { it.isNotEmpty() }, cid)
-                        highEnergyBarController?.load(cid, appPrefs.showHighEnergyProgress)
-                        skipClipController?.bindVideo(cid, info.getClip_info_list())
-                    }
+        streamLoader.loadPgcPlayInfo(
+            epId = epId,
+            seasonId = seasonId,
+            cid = cid,
+            aid = aid,
+            bvid = currentBvid.takeIf { it.isNotEmpty() },
+            selectedQuality = selectedQuality,
+            onPlayInfo = { info ->
+                currentPlayInfo = info
+                playDashOrDurl(info)
+                if (cid != null && cid > 0L) {
+                    loadDanmaku(cid)
+                    subtitleController?.load(aid, currentBvid.takeIf { it.isNotEmpty() }, cid)
+                    highEnergyBarController?.load(cid, appPrefs.showHighEnergyProgress)
+                    skipClipController?.bindVideo(cid, info.getClip_info_list())
                 }
-
-                override fun onFailure(th: Throwable?) {
-                    if (!isAdded) return
-                    playerView.showError("获取番剧播放地址失败: ${th?.message}")
+            },
+            onEpisodesDetail = { detail ->
+                currentPgcDetail = detail
+                val ep = detail.episodes?.firstOrNull { it.id == epId } ?: return@loadPgcPlayInfo
+                if (currentAid == 0L) currentAid = ep.aid
+                if (currentBvid.isEmpty()) currentBvid = ep.bvid.orEmpty()
+                val hadCid = currentCid > 0L
+                if (currentCid == 0L) currentCid = ep.cid
+                if (currentTitle.isEmpty()) {
+                    val seasonTitle = detail.season_title.orEmpty()
+                    val epTitle = ep.long_title.orEmpty().ifEmpty { ep.title.orEmpty() }
+                    currentTitle = listOf(seasonTitle, epTitle).filter { it.isNotEmpty() }.joinToString(" - ")
+                    playerView.controller.textTitle.text = currentTitle
                 }
-            }
-        )
-        // Fetch episode metadata in background to fill title / cid if missing
-        networkManager.getVideoEpisodes(
-            seasonId,
-            epId,
-            object : NetResultCallback<tv.bbll.revive.network.response.Base2Response<tv.bbll.revive.model.series.EpisodesDetailModel>> {
-                override fun onResponse(response: tv.bbll.revive.network.response.Base2Response<tv.bbll.revive.model.series.EpisodesDetailModel>?) {
-                    if (!isAdded) return
-                    val detail = response?.result ?: return
-                    currentPgcDetail = detail
-                    val ep = detail.episodes?.firstOrNull { it.id == epId } ?: return
-                    if (currentAid == 0L) currentAid = ep.aid
-                    if (currentBvid.isEmpty()) currentBvid = ep.bvid.orEmpty()
-                    val hadCid = currentCid > 0L
-                    if (currentCid == 0L) currentCid = ep.cid
-                    if (currentTitle.isEmpty()) {
-                        val seasonTitle = detail.season_title.orEmpty()
-                        val epTitle = ep.long_title.orEmpty().ifEmpty { ep.title.orEmpty() }
-                        currentTitle = listOf(seasonTitle, epTitle).filter { it.isNotEmpty() }.joinToString(" - ")
-                        playerView.controller.textTitle.text = currentTitle
-                    }
-                    if (!hadCid && currentCid > 0L) {
-                        loadDanmaku(currentCid)
-                        highEnergyBarController?.load(
-                            currentCid,
-                            appPrefs.showHighEnergyProgress
-                        )
-                        skipClipController?.bindVideo(currentCid, currentPlayInfo?.getClip_info_list())
-                    }
+                if (!hadCid && currentCid > 0L) {
+                    loadDanmaku(currentCid)
+                    highEnergyBarController?.load(currentCid, appPrefs.showHighEnergyProgress)
+                    skipClipController?.bindVideo(currentCid, currentPlayInfo?.getClip_info_list())
                 }
-
-                override fun onFailure(th: Throwable?) {}
-            }
+            },
+            onError = { msg -> playerView.showError(msg) }
         )
     }
 
@@ -854,13 +807,7 @@ class VideoPlayerFragment : Fragment() {
     }
 
     fun castSetSpeed(speed: Float) {
-        selectedSpeed = speed
-        exoPlayer?.setPlaybackParameters(PlaybackParameters(speed))
-        danmakuController?.setPlaybackSpeed(speed)
-        danmakuController?.refreshConfig(speedChanged = true)
-        if (::playerView.isInitialized) {
-            playerView.controller.updateSpeedButton(speed)
-        }
+        applyPlaybackSpeed(speed, refreshDanmakuConfig = true)
         refreshCastStateSnapshot()
     }
 
@@ -875,29 +822,14 @@ class VideoPlayerFragment : Fragment() {
         if (isLive && liveRoomId > 0L) {
             liveQuality = qn
             loadLiveStream(liveRoomId)
-        } else if (currentEpId > 0L) {
-            pendingResumeMs = exoPlayer?.currentPosition ?: 0L
-            loadPgcPlayUrl(currentEpId, currentSeasonId.takeIf { it > 0L }, currentCid.takeIf { it > 0L }, currentAid.takeIf { it > 0L })
-        } else if (currentCid > 0L) {
-            pendingResumeMs = exoPlayer?.currentPosition ?: 0L
-            loadVideoPlayUrl(currentAid.takeIf { it > 0L }, currentBvid.takeIf { it.isNotEmpty() }, currentCid)
+        } else {
+            reloadCurrentStreamPreservingPosition()
         }
     }
 
     private fun refreshCastStateSnapshot() {
-        val p = exoPlayer
-        val status = when {
-            p == null -> CastPlaybackState.STATUS_STOPPED
-            p.playbackState == Player.STATE_ENDED -> CastPlaybackState.STATUS_ENDED
-            p.playbackState == Player.STATE_BUFFERING -> CastPlaybackState.STATUS_LOADING
-            p.isPlaying -> CastPlaybackState.STATUS_PLAYING
-            p.playbackState == Player.STATE_READY -> CastPlaybackState.STATUS_PAUSED
-            else -> CastPlaybackState.STATUS_LOADING
-        }
-        cachedCastState = CastPlaybackState(
-            status = status,
-            positionMs = p?.currentPosition?.coerceAtLeast(0L) ?: 0L,
-            durationMs = p?.duration?.coerceAtLeast(0L) ?: 0L,
+        castStateController.refresh(
+            player = exoPlayer,
             speed = selectedSpeed,
             danmakuEnabled = danmakuController?.isEnabled ?: appPrefs.dmSwitch,
             aid = currentAid,
@@ -908,7 +840,7 @@ class VideoPlayerFragment : Fragment() {
         )
     }
 
-    fun getCastPlaybackState(): CastPlaybackState = cachedCastState
+    fun getCastPlaybackState(): CastPlaybackState = castStateController.getState()
 
     private fun playDashOrDurl(info: PlayInfoModel) {
         val player = exoPlayer ?: return
@@ -949,7 +881,12 @@ class VideoPlayerFragment : Fragment() {
         val pos = exoPlayer?.currentPosition ?: 0L
         if (pos > 0L) pendingResumeMs = pos
         if (currentEpId > 0L) {
-            loadPgcPlayUrl(currentEpId, currentSeasonId.takeIf { it > 0L }, currentCid.takeIf { it > 0L }, currentAid.takeIf { it > 0L })
+            loadPgcPlayUrl(
+                currentEpId,
+                currentSeasonId.takeIf { it > 0L },
+                currentCid.takeIf { it > 0L },
+                currentAid.takeIf { it > 0L }
+            )
         } else if (currentCid > 0L) {
             loadVideoPlayUrl(currentAid.takeIf { it > 0L }, currentBvid.takeIf { it.isNotEmpty() }, currentCid)
         }
@@ -991,7 +928,7 @@ class VideoPlayerFragment : Fragment() {
 
     private fun executeContinuationAction(action: ContinuationPlanner.NextAction): Boolean = when (action) {
         is ContinuationPlanner.NextAction.OpenRecommended -> {
-            val act = activity as? tv.bbll.revive.ui.MainActivity ?: return false
+            val act = activity as? MainActivity ?: return false
             Toast.makeText(requireContext(), "即将播放推荐: ${action.title}", Toast.LENGTH_SHORT).show()
             parentFragmentManager.popBackStack()
             act.openVideoPlayer(
@@ -1046,47 +983,18 @@ class VideoPlayerFragment : Fragment() {
     }
 
     private fun loadLiveStream(roomId: Long) {
-        networkManager.getLiveUrl(roomId, liveQuality, object : NetResultCallback<BaseResponse<LivePlayUrlDataModel>> {
-            override fun onResponse(response: BaseResponse<LivePlayUrlDataModel>?) {
-                if (!isAdded) return
-                val durl = response?.data?.durl?.firstOrNull()?.url
-                if (durl.isNullOrEmpty()) {
-                    playerView.showError("无法获取直播流地址")
-                    return
-                }
+        streamLoader.loadLiveStreamUrl(
+            roomId = roomId,
+            liveQuality = liveQuality,
+            onDurl = { durl ->
                 val source = PlayerMediaSourceBuilder.buildLiveSource(durl, networkManager.currentUA)
                 exoPlayer?.setMediaSource(source)
                 exoPlayer?.prepare()
                 exoPlayer?.playWhenReady = true
                 danmakuController?.connectLiveDanmaku(roomId)
-            }
-
-            override fun onFailure(th: Throwable?) {
-                if (!isAdded) return
-                playerView.showError("获取直播流失败: ${th?.message}")
-            }
-        })
-    }
-
-    private fun reportProgress(seconds: Long, force: Boolean = false) {
-        if (isLive || !appState.isLogin) return
-        if ((currentAid <= 0L && currentBvid.isEmpty()) || currentCid <= 0L) return
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (!force && now - lastHeartbeatElapsedMs < 2500L) return
-        lastHeartbeatElapsedMs = now
-        val vm = VideoModel().apply {
-            aid = currentAid
-            bvid = currentBvid
-            cid = currentCid
-            epid = currentEpId
-            sid = currentSeasonId
-            title = currentTitle
-        }
-        val posSec = seconds.coerceAtLeast(0L)
-        networkManager.playHeartbeat(vm, appState.userMid, posSec, 0, playStartTsSec, 0, object : NetResultCallback<BaseResponse<String>> {
-            override fun onResponse(response: BaseResponse<String>?) {}
-            override fun onFailure(th: Throwable?) {}
-        })
+            },
+            onError = { msg -> playerView.showError(msg) }
+        )
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean =
@@ -1112,11 +1020,11 @@ class VideoPlayerFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        cachedCastState = CastPlaybackState(status = CastPlaybackState.STATUS_STOPPED)
+        castStateController.markStopped()
         handler.removeCallbacksAndMessages(null)
         exoPlayer?.let {
             if (!isLive && it.currentPosition >= 1000L) {
-                reportProgress(it.currentPosition / 1000L, force = true)
+                heartbeatReporter.reportProgress(it.currentPosition / 1000L, force = true)
             }
             it.release()
         }
