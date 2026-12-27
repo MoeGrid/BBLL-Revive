@@ -1,44 +1,29 @@
 package tv.bbll.revive.ui.player
 
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
-import com.bumptech.glide.Glide
 import tv.bbll.revive.AppState
 import tv.bbll.revive.R
 import tv.bbll.revive.cast.CastPlaybackState
 import tv.bbll.revive.data.prefs.AppPreferences
 import tv.bbll.revive.model.live.LivePlayUrlDataModel
-import tv.bbll.revive.model.player.DashMediaModel
 import tv.bbll.revive.model.player.PlayInfoModel
 import tv.bbll.revive.model.player.WatchingTotalNumberModel
 import tv.bbll.revive.model.series.EpisodesDetailModel
@@ -51,20 +36,13 @@ import tv.bbll.revive.network.NetResultCallback
 import tv.bbll.revive.network.NetworkManager
 import tv.bbll.revive.network.response.BaseResponse
 import tv.bbll.revive.ui.MainActivity
-import tv.bbll.revive.ui.adapter.MediaCardMapper
-import tv.bbll.revive.ui.adapter.VideoGridAdapter
 import tv.bbll.revive.ui.dialog.TvDialogs
 import tv.bbll.revive.ui.dialog.UserProfileDialog
 import tv.bbll.revive.ui.dialog.VideoActionDialog
 import tv.bbll.revive.ui.view.exoplayer.MyPlayerView
 import tv.bbll.revive.util.FormatUtils
-import tv.bbll.revive.util.ImageUrlUtils
-import tv.bbll.revive.util.ThemePalette
 import tv.bbll.revive.util.VideoStaffHelper
 import org.koin.android.ext.android.inject
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(UnstableApi::class)
 class VideoPlayerFragment : Fragment() {
@@ -86,6 +64,8 @@ class VideoPlayerFragment : Fragment() {
     private var skipClipController: SkipClipController? = null
     private var subtitleController: SubtitleController? = null
     private var commentsController: PlayerCommentsController? = null
+    private var relatedController: PlayerRelatedController? = null
+    private var keyDispatcher: PlayerKeyDispatcher? = null
     private var seekHudOverlay: SeekHudOverlay? = null
     private var metadataController: PlayerMetadataController? = null
     private var currentPgcDetail: EpisodesDetailModel? = null
@@ -105,9 +85,6 @@ class VideoPlayerFragment : Fragment() {
     private var currentPubDate: Long = 0L
     private var currentWatchingTotal: String = ""
     private var currentVideoDetail: VideoDetailModel? = null
-    private var relatedAdapter: tv.bbll.revive.ui.adapter.VideoGridAdapter? = null
-    private var relatedCards: List<tv.bbll.revive.ui.adapter.MediaCardItem> = emptyList()
-    private var relatedLoaded: Boolean = false
     private var isLive: Boolean = false
     private var liveRoomId: Long = 0L
     private var liveQuality: Int = 10000
@@ -245,6 +222,39 @@ class VideoPlayerFragment : Fragment() {
             isHostAlive = { isAdded },
             onPanelClosed = { playerView.controller.show() }
         )
+        relatedController = PlayerRelatedController(
+            rootView = view,
+            context = requireContext(),
+            networkManager = networkManager,
+            isLiveProvider = { isLive },
+            aidProvider = { currentAid },
+            bvidProvider = { currentBvid },
+            isHostAlive = { isAdded },
+            onSelectVideo = { item ->
+                (activity as? MainActivity)?.let { act ->
+                    parentFragmentManager.popBackStack()
+                    act.openVideoPlayer(item.bvid, item.aid, item.cid, item.title, item.upName, bypassDetail = true)
+                }
+            },
+            onDismissToControls = { playerView.controller.show() }
+        )
+        keyDispatcher = PlayerKeyDispatcher(
+            playerViewProvider = { playerView },
+            appPrefs = appPrefs,
+            isLiveProvider = { isLive },
+            currentFocusProvider = { activity?.currentFocus },
+            relatedControllerProvider = { relatedController },
+            commentsControllerProvider = { commentsController },
+            skipClipControllerProvider = { skipClipController },
+            onTogglePlayPause = {
+                exoPlayer?.let { p -> if (p.isPlaying) p.pause() else p.play() }
+            },
+            onOpenSettingsMenu = {
+                if (isLive) settingsMenuController?.openLiveQualityMenu() else settingsMenuController?.openMainMenu()
+            },
+            onToggleRelated = { relatedController?.toggle() },
+            onSmoothSeek = { delta -> triggerSmoothSeek(delta) }
+        )
         view.findViewById<TextView>(R.id.text_subtitle)?.let { subTv ->
             subtitleController = SubtitleController(subTv, viewLifecycleOwner.lifecycleScope, extApi).apply {
                 configure(appPrefs.defaultSubtitle, appPrefs.subtitleFontSize)
@@ -259,10 +269,10 @@ class VideoPlayerFragment : Fragment() {
             loadVideoPlayUrl(currentAid.takeIf { it > 0L }, currentBvid.takeIf { it.isNotEmpty() }, currentCid)
             // Also fetch video detail & related videos in background for instant open
             loadVideoDetail(autoPlayIfMissingCid = false)
-            preloadRelatedVideos()
+            relatedController?.preload()
         } else if (currentBvid.isNotEmpty() || currentAid > 0L) {
             loadVideoDetail(autoPlayIfMissingCid = true)
-            preloadRelatedVideos()
+            relatedController?.preload()
         }
     }
 
@@ -501,7 +511,7 @@ class VideoPlayerFragment : Fragment() {
         }
         ctrl.buttonRelated.setOnClickListener {
             ctrl.hide()
-            toggleRelatedVideos()
+            relatedController?.toggle()
         }
         ctrl.buttonRepeat.setOnClickListener {
             repeatMode = (repeatMode + 1) % 3
@@ -517,9 +527,6 @@ class VideoPlayerFragment : Fragment() {
         }
         ctrl.buttonClose.setOnClickListener {
             parentFragmentManager.popBackStack()
-        }
-        view?.findViewById<View>(R.id.button_close_related)?.setOnClickListener {
-            view?.findViewById<View>(R.id.view_related)?.visibility = View.GONE
         }
         playerView.setOnClickListener {
             if (ctrl.isControllerVisible()) ctrl.hide() else ctrl.show()
@@ -550,7 +557,7 @@ class VideoPlayerFragment : Fragment() {
         }
     }
 
-    private fun openOwnerVideosDialog(
+    private fun openUserProfileDialog(
         targetMid: String = currentUpMid,
         targetName: String = currentUpName,
         targetFace: String = currentUpFace
@@ -575,7 +582,7 @@ class VideoPlayerFragment : Fragment() {
             currentAid = if (isSameVideoOwner) currentAid else 0L,
             onSelectVideo = { item ->
                 switchedVideo = true
-                (activity as? tv.bbll.revive.ui.MainActivity)?.let { act ->
+                (activity as? MainActivity)?.let { act ->
                     parentFragmentManager.popBackStack()
                     act.openVideoPlayer(item.bvid, item.aid, item.cid, item.title, item.upName, bypassDetail = true)
                 }
@@ -587,94 +594,6 @@ class VideoPlayerFragment : Fragment() {
             }
         }
         dialog.show()
-    }
-
-    private fun ensureRelatedAdapter(): tv.bbll.revive.ui.adapter.VideoGridAdapter? {
-        relatedAdapter?.let { return it }
-        val relatedContainer = view?.findViewById<View>(R.id.view_related) ?: return null
-        val rv = view?.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.recyclerViewRelated) ?: return null
-        rv.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(
-            requireContext(),
-            androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL,
-            false
-        )
-        rv.setHasFixedSize(true)
-        rv.setItemViewCacheSize(10)
-        val cardWidth = (resources.displayMetrics.widthPixels * 0.24f).toInt()
-        val adapter = tv.bbll.revive.ui.adapter.VideoGridAdapter(itemWidthPx = cardWidth) { item ->
-            relatedContainer.visibility = View.GONE
-            (activity as? tv.bbll.revive.ui.MainActivity)?.let { act ->
-                parentFragmentManager.popBackStack()
-                act.openVideoPlayer(item.bvid, item.aid, item.cid, item.title, item.upName, bypassDetail = true)
-            }
-        }
-        rv.adapter = adapter
-        relatedAdapter = adapter
-        return adapter
-    }
-
-    private fun preloadRelatedVideos() {
-        if (isLive || relatedLoaded) return
-        if (currentAid <= 0L && currentBvid.isEmpty()) return
-        val adapter = ensureRelatedAdapter() ?: return
-        networkManager.getRelatedVideo(
-            currentAid.takeIf { it > 0L },
-            currentBvid.takeIf { it.isNotEmpty() },
-            object : NetResultCallback<BaseResponse<List<VideoModel>>> {
-                override fun onResponse(response: BaseResponse<List<VideoModel>>?) {
-                    if (!isAdded) return
-                    val cards = response?.data.orEmpty()
-                        .filter { !it.title.isNullOrBlank() }
-                        .map { MediaCardMapper.fromVideo(it) }
-                    if (cards.isNotEmpty()) {
-                        relatedLoaded = true
-                        relatedCards = cards
-                        adapter.submitList(cards, false)
-                        // Pre-warm first 5 thumbnails into Glide cache respecting imageQualityLevel
-                        cards.take(5).forEach { c ->
-                            val thumb = ImageUrlUtils.videoThumb(requireContext(), c.coverUrl)
-                            if (thumb.url.isNotEmpty()) {
-                                Glide.with(this@VideoPlayerFragment).load(thumb.url).override(thumb.width, thumb.height).preload()
-                            }
-                        }
-                        val relatedContainer = view?.findViewById<View>(R.id.view_related)
-                        if (relatedContainer?.visibility == View.VISIBLE) {
-                            val rv = view?.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.recyclerViewRelated)
-                            rv?.post { rv.getChildAt(0)?.requestFocus() }
-                        }
-                    }
-                }
-
-                override fun onFailure(th: Throwable?) {}
-            }
-        )
-    }
-
-    private fun toggleRelatedVideos() {
-        val relatedContainer = view?.findViewById<View>(R.id.view_related) ?: return
-        if (relatedContainer.visibility == View.VISIBLE) {
-            relatedContainer.visibility = View.GONE
-            return
-        }
-        ensureRelatedAdapter()
-        relatedContainer.alpha = 0f
-        relatedContainer.translationY = 24f
-        relatedContainer.visibility = View.VISIBLE
-        relatedContainer.animate()
-            .alpha(1f)
-            .translationY(0f)
-            .setDuration(140L)
-            .withLayer()
-            .start()
-        val rv = view?.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.recyclerViewRelated)
-        if (relatedLoaded) {
-            rv?.post {
-                rv.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                    ?: rv.getChildAt(0)?.requestFocus()
-            }
-        } else {
-            preloadRelatedVideos()
-        }
     }
 
     private fun loadVideoDetail(autoPlayIfMissingCid: Boolean) {
@@ -755,7 +674,7 @@ class VideoPlayerFragment : Fragment() {
             val labels = currentStaff.map { it.pickerLabel() }
             TvDialogs.showOptionList(ctx, "选择合作 UP 主", labels, 0) { idx ->
                 val member = currentStaff.getOrNull(idx) ?: return@showOptionList
-                openOwnerVideosDialog(
+                openUserProfileDialog(
                     targetMid = member.mid,
                     targetName = member.name,
                     targetFace = member.face
@@ -763,110 +682,26 @@ class VideoPlayerFragment : Fragment() {
             }
         } else if (currentUpMid.isNotEmpty()) {
             ctrl.hide()
-            openOwnerVideosDialog()
+            openUserProfileDialog()
         } else {
             Toast.makeText(ctx, "正在获取 UP 主信息，请稍后再试", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun updatePlayerSubtitle() {
-        val ctrl = playerView.controller
-        val ctx = context
-        val hasMultiStaff = !isLive && currentStaff.size > 1 && ctx != null
-        if (hasMultiStaff && ctx != null) {
-            val dp = resources.displayMetrics.density
-            val focusColor = ThemePalette.focusHighlightColor(ctx)
-            ctrl.textUpName.visibility = View.GONE
-            ctrl.textUpName.setOnClickListener(null)
-            ctrl.viewVideoStaff.removeAllViews()
-            currentStaff.forEachIndexed { idx, member ->
-                val normalBg = GradientDrawable().apply {
-                    setColor(Color.parseColor("#33FFFFFF"))
-                    cornerRadius = 12f * dp
-                }
-                val focusBg = GradientDrawable().apply {
-                    setColor(focusColor)
-                    cornerRadius = 12f * dp
-                }
-                val chip = TextView(ctx).apply {
-                    id = View.generateViewId()
-                    text = member.chipLabel()
-                    textSize = 14f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                    isFocusable = true
-                    isFocusableInTouchMode = true
-                    isClickable = true
-                    background = normalBg
-                    setPadding((12f * dp).toInt(), (4f * dp).toInt(), (12f * dp).toInt(), (4f * dp).toInt())
-                    setShadowLayer(1.4f, 1.2f, 1.0f, Color.BLACK)
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        if (idx > 0) marginStart = (8f * dp).toInt()
-                    }
-                    setOnFocusChangeListener { v, hasFocus ->
-                        v.background = if (hasFocus) focusBg else normalBg
-                        if (hasFocus) ctrl.resetAutoHide()
-                    }
-                    setOnClickListener {
-                        ctrl.hide()
-                        openOwnerVideosDialog(
-                            targetMid = member.mid,
-                            targetName = member.name,
-                            targetFace = member.face
-                        )
-                    }
-                }
-                ctrl.viewVideoStaff.addView(chip)
-            }
-            ctrl.scrollVideoStaff.visibility = View.VISIBLE
-        } else {
-            ctrl.scrollVideoStaff.visibility = View.GONE
-            ctrl.viewVideoStaff.removeAllViews()
-            if (currentUpName.isNotEmpty() && ctx != null) {
-                val dp = resources.displayMetrics.density
-                val normalBg = ColorDrawable(Color.TRANSPARENT)
-                val focusBg = GradientDrawable().apply {
-                    setColor(ThemePalette.focusHighlightColor(ctx))
-                    cornerRadius = 8f * dp
-                }
-                ctrl.textUpName.text = currentUpName
-                ctrl.textUpName.background = if (ctrl.textUpName.hasFocus()) focusBg else normalBg
-                ctrl.textUpName.visibility = View.VISIBLE
-                ctrl.textUpName.setOnFocusChangeListener { v, hasFocus ->
-                    v.background = if (hasFocus) focusBg else normalBg
-                    if (hasFocus) ctrl.resetAutoHide()
-                }
-                ctrl.textUpName.setOnClickListener {
-                    if (currentUpMid.isNotEmpty()) {
-                        ctrl.hide()
-                        openOwnerVideosDialog()
-                    } else {
-                        Toast.makeText(ctx, "正在获取 UP 主信息，请稍后再试", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            } else {
-                ctrl.textUpName.visibility = View.GONE
-                ctrl.textUpName.setOnClickListener(null)
-            }
+        PlayerSubtitleBinder.bind(
+            ctrl = playerView.controller,
+            ctx = context,
+            isLive = isLive,
+            upName = currentUpName,
+            upMid = currentUpMid,
+            staff = currentStaff,
+            viewCount = currentViewCount,
+            pubDateSec = currentPubDate,
+            watchingTotal = currentWatchingTotal
+        ) { mid, name, face ->
+            openUserProfileDialog(targetMid = mid, targetName = name, targetFace = face.ifEmpty { currentUpFace })
         }
-
-        val parts = mutableListOf<String>()
-        if (currentViewCount > 0L) parts.add("${FormatUtils.formatCount(currentViewCount)}次观看")
-        if (currentPubDate > 0L) {
-            val fmt = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(currentPubDate * 1000L))
-            parts.add("发布于: $fmt")
-        }
-        if (currentWatchingTotal.isNotEmpty()) parts.add("${currentWatchingTotal}人正在看")
-        val suffix = parts.joinToString(" · ")
-        ctrl.textSubTitle.text = if (!hasMultiStaff && currentUpName.isNotEmpty() && suffix.isNotEmpty()) {
-            " · $suffix"
-        } else {
-            suffix
-        }
-        ctrl.updateTopMetadataFocusChain()
     }
 
     private fun updatePlayerMetadata() {
@@ -879,7 +714,7 @@ class VideoPlayerFragment : Fragment() {
             isHostAlive = { isAdded },
             onSearchTag = { tagName -> (activity as? MainActivity)?.openSearch(tagName) },
             onOpenMentionProfile = { mid, name ->
-                openOwnerVideosDialog(targetMid = mid, targetName = name, targetFace = "")
+                openUserProfileDialog(targetMid = mid, targetName = name, targetFace = "")
             }
         ).also { metadataController = it }
         controller.bind(
@@ -1077,46 +912,19 @@ class VideoPlayerFragment : Fragment() {
 
     private fun playDashOrDurl(info: PlayInfoModel) {
         val player = exoPlayer ?: return
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(networkManager.currentUA)
-            .setDefaultRequestProperties(
-                mapOf(
-                    "Referer" to "https://www.bilibili.com",
-                    "Origin" to "https://www.bilibili.com"
-                )
-            )
-
-        val dash = info.dash
-        if (dash != null && !dash.video.isNullOrEmpty()) {
-            val videoStream: DashMediaModel = StreamSelector.selectVideoStream(
-                dash.video,
-                selectedQuality,
-                appPrefs.videoCodec
-            ) ?: dash.video.first()
-            val videoUrl = videoStream.playableURLs().firstOrNull() ?: videoStream.base_url
-            val audioStream = StreamSelector.selectAudioStream(dash, appPrefs.defaultAudioQuality)
-            val videoSource = ProgressiveMediaSource.Factory(httpFactory)
-                .createMediaSource(MediaItem.fromUri(Uri.parse(videoUrl)))
-
-            if (audioStream != null) {
-                val audioUrl = audioStream.playableURLs().firstOrNull() ?: audioStream.base_url
-                val audioSource = ProgressiveMediaSource.Factory(httpFactory)
-                    .createMediaSource(MediaItem.fromUri(Uri.parse(audioUrl)))
-                player.setMediaSource(MergingMediaSource(videoSource, audioSource))
-            } else {
-                player.setMediaSource(videoSource)
-            }
-            debugText.text = "DASH ${videoStream.width}x${videoStream.height} ${videoStream.codecs} / audio=${audioStream?.id ?: 0}"
-        } else if (!info.durl.isNullOrEmpty()) {
-            val url = info.durl.first().url
-            val source = ProgressiveMediaSource.Factory(httpFactory)
-                .createMediaSource(MediaItem.fromUri(Uri.parse(url)))
-            player.setMediaSource(source)
-            debugText.text = "DURL qn=${info.quality}"
-        } else {
+        val built = PlayerMediaSourceBuilder.buildVodSource(
+            info = info,
+            userAgent = networkManager.currentUA,
+            selectedQuality = selectedQuality,
+            preferredCodec = appPrefs.videoCodec,
+            preferredAudioQuality = appPrefs.defaultAudioQuality
+        )
+        if (built == null) {
             playerView.showError("未找到可用的视频流")
             return
         }
+        player.setMediaSource(built.mediaSource)
+        debugText.text = built.debugSummary
 
         playerView.hideError()
         player.setPlaybackParameters(PlaybackParameters(selectedSpeed))
@@ -1157,7 +965,7 @@ class VideoPlayerFragment : Fragment() {
             seasonId = currentSeasonId,
             pgcDetail = currentPgcDetail,
             videoDetail = currentVideoDetail,
-            relatedCards = relatedCards
+            relatedCards = relatedController?.cards.orEmpty()
         )
 
     private fun handleContinuationOnEnded(): Boolean {
@@ -1246,11 +1054,7 @@ class VideoPlayerFragment : Fragment() {
                     playerView.showError("无法获取直播流地址")
                     return
                 }
-                val httpFactory = DefaultHttpDataSource.Factory()
-                    .setUserAgent(networkManager.currentUA)
-                    .setDefaultRequestProperties(mapOf("Referer" to "https://live.bilibili.com"))
-                val source = ProgressiveMediaSource.Factory(httpFactory)
-                    .createMediaSource(MediaItem.fromUri(Uri.parse(durl)))
+                val source = PlayerMediaSourceBuilder.buildLiveSource(durl, networkManager.currentUA)
                 exoPlayer?.setMediaSource(source)
                 exoPlayer?.prepare()
                 exoPlayer?.playWhenReady = true
@@ -1285,112 +1089,8 @@ class VideoPlayerFragment : Fragment() {
         })
     }
 
-    fun handleKeyEvent(event: KeyEvent): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN) return false
-        if (playerView.settingView.visibility == View.VISIBLE) {
-            return playerView.settingView.dispatchKeyEvent(event)
-        }
-        val ctrl = playerView.controller
-        val related = view?.findViewById<View>(R.id.view_related)
-
-        // When related videos overlay is visible: LEFT/RIGHT/CENTER navigate & play cards; UP/DOWN/BACK return to controls
-        if (related?.visibility == View.VISIBLE) {
-            return when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_BACK -> {
-                    related.visibility = View.GONE
-                    ctrl.show()
-                    true
-                }
-                else -> false
-            }
-        }
-
-        // When comments panel is visible: BACK exits thread first, then closes panel
-        if (commentsController?.isVisible() == true) {
-            return if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-                commentsController?.handleBackKey() == true
-            } else {
-                false
-            }
-        }
-
-        if (ctrl.isControllerVisible()) {
-            ctrl.resetAutoHide()
-        }
-        return when (event.keyCode) {
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                if (!ctrl.isControllerVisible()) {
-                    val p = exoPlayer
-                    if (p != null) {
-                        if (p.isPlaying) {
-                            p.pause()
-                        } else {
-                            p.play()
-                        }
-                    }
-                    ctrl.show()
-                    true
-                } else false
-            }
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                val p = exoPlayer
-                if (p != null) {
-                    if (p.isPlaying) p.pause() else p.play()
-                }
-                ctrl.show()
-                true
-            }
-            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (!ctrl.isControllerVisible()) {
-                    ctrl.show(preferTopMetadata = false)
-                    true
-                } else if (!isLive && !appPrefs.simpleKeyPress) {
-                    val focused = activity?.currentFocus
-                    if (focused != null && ctrl.isBottomControlButton(focused)) {
-                        ctrl.hide()
-                        toggleRelatedVideos()
-                        true
-                    } else {
-                        false
-                    }
-                } else false
-            }
-            KeyEvent.KEYCODE_DPAD_UP -> {
-                if (!ctrl.isControllerVisible()) {
-                    ctrl.show(preferTopMetadata = true)
-                    true
-                } else false
-            }
-            KeyEvent.KEYCODE_MENU -> {
-                if (ctrl.isControllerVisible()) ctrl.hide()
-                if (isLive) settingsMenuController?.openLiveQualityMenu() else settingsMenuController?.openMainMenu()
-                true
-            }
-            KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (!ctrl.isControllerVisible() && !isLive) {
-                    triggerSmoothSeek(-appPrefs.seekIntervalSec)
-                    true
-                } else false
-            }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (!ctrl.isControllerVisible() && !isLive) {
-                    triggerSmoothSeek(appPrefs.seekIntervalSec)
-                    true
-                } else false
-            }
-            KeyEvent.KEYCODE_BACK -> {
-                if (skipClipController?.handleBackKey() == true) {
-                    true
-                } else if (ctrl.isControllerVisible()) {
-                    ctrl.hide()
-                    true
-                } else if (ctrl.wasRecentlyHidden(1000L)) {
-                    true
-                } else false
-            }
-            else -> false
-        }
-    }
+    fun handleKeyEvent(event: KeyEvent): Boolean =
+        keyDispatcher?.dispatch(event) == true
 
     private fun triggerSmoothSeek(deltaSec: Int) {
         val player = exoPlayer ?: return
@@ -1432,6 +1132,8 @@ class VideoPlayerFragment : Fragment() {
         subtitleController = null
         commentsController?.release()
         commentsController = null
+        relatedController = null
+        keyDispatcher = null
         seekHudOverlay = null
         metadataController = null
     }
