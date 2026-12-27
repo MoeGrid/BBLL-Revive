@@ -195,7 +195,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                     onRequestLoadMore?.invoke()
                 }
                 if (event.repeatCount > 0) {
-                    if (now - lastRepeatNavMs < 85L) return true
+                    if (now - lastRepeatNavMs < 45L) return true
                     lastRepeatNavMs = now
                 }
                 val nextPos = when {
@@ -205,7 +205,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                 }
                 if (nextPos != currentPos) {
                     playSoundEffect(SoundEffectConstants.NAVIGATION_DOWN)
-                    moveFocusToPosition(nextPos)
+                    stepGridFocusToPosition(nextPos, movingDown = true)
                 } else {
                     onRequestLoadMore?.invoke()
                     val vh = findViewHolderForAdapterPosition(currentPos)
@@ -230,11 +230,11 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                     return false
                 }
                 if (event.repeatCount > 0) {
-                    if (now - lastRepeatNavMs < 85L) return true
+                    if (now - lastRepeatNavMs < 45L) return true
                     lastRepeatNavMs = now
                 }
                 playSoundEffect(SoundEffectConstants.NAVIGATION_UP)
-                moveFocusToPosition(currentPos - span)
+                stepGridFocusToPosition(currentPos - span, movingDown = false)
                 true
             }
 
@@ -352,6 +352,53 @@ class GridFocusRecyclerView @JvmOverloads constructor(
             attempt = 0,
             isAlive = aliveCheck,
             alignBottom = movingDown
+        )
+    }
+
+    /**
+     * Smooth 1-row step for grid lists: keeps a partial-row lookahead margin so the next row's
+     * ViewHolder stays attached and laid out, avoiding center-snap jumps during fast D-pad repeats.
+     */
+    private fun stepGridFocusToPosition(targetPos: Int, movingDown: Boolean) {
+        val count = adapter?.itemCount ?: 0
+        if (count <= 0) return
+        val safePos = targetPos.coerceIn(0, count - 1)
+        lastAdapterPos = safePos
+        onPositionFocused?.invoke(safePos)
+
+        val vh = findViewHolderForAdapterPosition(safePos)
+        if (vh != null) {
+            val itemView = vh.itemView
+            itemView.requestFocus()
+            val lookahead = (itemView.height * 0.35f).toInt().coerceIn(0, (height / 5).coerceAtLeast(0))
+            val span = (layoutManager as? GridLayoutManager)?.spanCount?.coerceAtLeast(1) ?: 1
+            val isFirstRow = safePos < span
+            val isLastRow = safePos / span >= (count - 1) / span
+            val minTop = paddingTop + if (!movingDown && !isFirstRow) lookahead else 0
+            val maxBottom = height - paddingBottom - if (movingDown && !isLastRow) lookahead else 0
+            if (itemView.top < minTop) {
+                scrollBy(0, itemView.top - minTop)
+            } else if (itemView.bottom > maxBottom) {
+                scrollBy(0, itemView.bottom - maxBottom)
+            }
+            return
+        }
+
+        val aliveCheck = isHostAlive ?: { isAttachedToWindow }
+        onPendingScrollTargetChanged?.invoke(safePos)
+        holdFocusOnSelf()
+        scrollToPosition(safePos)
+        focusPositionAfterLayout(
+            targetPos = safePos,
+            attempt = 0,
+            isAlive = aliveCheck,
+            alignBottom = movingDown,
+            onPendingScrollEnd = { onPendingScrollTargetChanged?.invoke(NO_POSITION) },
+            onFocused = if (safePos == count - 1) {
+                { onRequestLoadMore?.invoke() }
+            } else {
+                null
+            }
         )
     }
 
