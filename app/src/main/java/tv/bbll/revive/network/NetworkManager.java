@@ -162,6 +162,20 @@ public final class NetworkManager {
         OkHttpClient.Builder clientBuilder = new OkHttpClient.Builder()
             .cookieJar(this.cookieJar)
             .addInterceptor(new HeaderInterceptor())
+            .addInterceptor(chain -> {
+                okhttp3.Request req = chain.request();
+                long startNs = System.nanoTime();
+                try {
+                    okhttp3.Response resp = chain.proceed(req);
+                    long ms = (System.nanoTime() - startNs) / 1_000_000L;
+                    tv.bbll.revive.util.AppLog.logHttp(req.method(), req.url().toString(), resp.code(), ms, null);
+                    return resp;
+                } catch (IOException e) {
+                    long ms = (System.nanoTime() - startNs) / 1_000_000L;
+                    tv.bbll.revive.util.AppLog.logHttp(req.method(), req.url().toString(), 0, ms, e.getClass().getSimpleName() + ": " + e.getMessage());
+                    throw e;
+                }
+            })
             .addNetworkInterceptor(new HttpCacheInterceptor())
             .retryOnConnectionFailure(true)
             .connectTimeout(30L, TimeUnit.SECONDS)

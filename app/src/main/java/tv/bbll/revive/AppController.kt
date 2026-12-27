@@ -5,6 +5,7 @@ import tv.bbll.revive.cast.CastManager
 import tv.bbll.revive.data.prefs.AppPreferences
 import tv.bbll.revive.network.BiliExtApi
 import tv.bbll.revive.network.NetworkManager
+import tv.bbll.revive.util.AppLog
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
@@ -14,6 +15,7 @@ class AppController : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        AppLog.init(cacheDir, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         startKoin {
             androidContext(this@AppController)
             modules(

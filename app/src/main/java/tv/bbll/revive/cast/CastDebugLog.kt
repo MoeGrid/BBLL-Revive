@@ -1,6 +1,7 @@
 package tv.bbll.revive.cast
 
 import android.util.Log
+import tv.bbll.revive.util.AppLog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,7 +42,11 @@ object CastDebugLog {
     val nvaFrameCount = AtomicInteger(0)
 
     fun log(category: String, message: String) {
-        Log.d(TAG, "[$category] $message")
+        if (category == "ERR") {
+            AppLog.e("Cast/$category", message)
+        } else {
+            AppLog.d("Cast/$category", message)
+        }
         synchronized(entries) {
             if (entries.size >= MAX_ENTRIES) {
                 entries.removeFirst()
