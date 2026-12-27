@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -54,8 +53,8 @@ object AppLogDialog {
         val container = TvDialogs.createPanel(
             context = context,
             cornerRadiusDp = 12f,
-            bgColor = Color.parseColor("#F51A1D24"),
-            strokeColor = Color.parseColor("#33FFFFFF"),
+            bgColor = ThemePalette.surfacePanelDarkColor,
+            strokeColor = ThemePalette.borderSubtleColor,
             strokeWidthDp = 1f,
             padHDp = 20f,
             padVDp = 16f
@@ -161,7 +160,7 @@ object AppLogDialog {
             setTextColor(Color.parseColor("#FFE0E4F0"))
             setPadding((12f * dp).toInt(), (8f * dp).toInt(), (12f * dp).toInt(), (8f * dp).toInt())
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FF252936"))
+                setColor(ThemePalette.surfaceStatusBarColor)
                 cornerRadius = 8f * dp
             }
             layoutParams = LinearLayout.LayoutParams(
@@ -174,7 +173,7 @@ object AppLogDialog {
         val logTv = TextView(context).apply {
             textSize = 12f
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#FFB8C0D4"))
+            setTextColor(ThemePalette.textHintColor)
             setLineSpacing(2f * dp, 1f)
             setPadding((12f * dp).toInt(), (10f * dp).toInt(), (12f * dp).toInt(), (10f * dp).toInt())
         }
@@ -182,31 +181,13 @@ object AppLogDialog {
             isFocusable = true
             isScrollbarFadingEnabled = false
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FF0F1117"))
+                setColor(ThemePalette.surfaceLogBgColor)
                 cornerRadius = 8f * dp
             }
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             addView(logTv)
         }
-        val scrollStepPx = (240f * dp).toInt()
-        scrollView.setOnKeyListener { _, keyCode, event ->
-            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-            when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    scrollView.smoothScrollBy(0, scrollStepPx)
-                    true
-                }
-                KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (scrollView.scrollY > 0) {
-                        scrollView.smoothScrollBy(0, -scrollStepPx)
-                        true
-                    } else {
-                        false
-                    }
-                }
-                else -> false
-            }
-        }
+        TvDialogs.attachDpadScrollToView(scrollView, stepDp = 240f, allowUpEscapeAtTop = true)
         container.addView(scrollView)
 
         val webHint = if (CastDebugLog.isRunning && CastDebugLog.listenIp.isNotEmpty()) {

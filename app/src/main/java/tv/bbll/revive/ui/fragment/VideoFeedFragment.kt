@@ -173,15 +173,7 @@ class VideoFeedFragment : Fragment() {
                 override fun onResponse(response: BaseResponse<GetAllSeriesWrapper>?) {
                     loading = false
                     if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { s ->
-                        MediaCardItem(
-                            title = s.title.orEmpty(),
-                            coverUrl = s.cover.orEmpty(),
-                            upName = s.subTitle.orEmpty().ifEmpty { s.desc.orEmpty() },
-                            durationText = s.new_ep?.index_show.orEmpty(),
-                            aid = s.oid
-                        )
-                    }
+                    val list = response?.data?.list.orEmpty().map { MediaCardMapper.fromLaneItem(it) }
                     adapter.submitList(list, append)
                     animateListIn(append)
                 }
@@ -196,15 +188,7 @@ class VideoFeedFragment : Fragment() {
                 override fun onResponse(response: BaseResponse<GetAllSeriesWrapper>?) {
                     loading = false
                     if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { s ->
-                        MediaCardItem(
-                            title = s.title.orEmpty(),
-                            coverUrl = s.cover.orEmpty(),
-                            upName = s.subTitle.orEmpty().ifEmpty { s.desc.orEmpty() },
-                            durationText = s.new_ep?.index_show.orEmpty(),
-                            aid = s.oid
-                        )
-                    }
+                    val list = response?.data?.list.orEmpty().map { MediaCardMapper.fromLaneItem(it) }
                     adapter.submitList(list, append)
                     animateListIn(append)
                 }
@@ -287,16 +271,7 @@ class VideoFeedFragment : Fragment() {
                 override fun onResponse(response: BaseResponse<MyFollowingResponseWrapper>?) {
                     loading = false
                     if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { s ->
-                        MediaCardItem(
-                            title = s.title.orEmpty(),
-                            coverUrl = s.horizontal_cover_16_9.orEmpty().ifEmpty { s.cover.orEmpty() },
-                            upName = s.progress.orEmpty().ifEmpty { s.new_ep?.index_show.orEmpty() },
-                            durationText = s.badge.orEmpty(),
-                            aid = s.first_ep,
-                            seasonId = s.season_id
-                        )
-                    }
+                    val list = response?.data?.list.orEmpty().map { MediaCardMapper.fromFollowingSeries(it) }
                     adapter.submitList(list, append)
                     animateListIn(append)
                 }
@@ -311,16 +286,7 @@ class VideoFeedFragment : Fragment() {
                 override fun onResponse(response: BaseResponse<MyFollowingResponseWrapper>?) {
                     loading = false
                     if (!isAdded) return
-                    val list = response?.data?.list.orEmpty().map { s ->
-                        MediaCardItem(
-                            title = s.title.orEmpty(),
-                            coverUrl = s.horizontal_cover_16_9.orEmpty().ifEmpty { s.cover.orEmpty() },
-                            upName = s.progress.orEmpty().ifEmpty { s.new_ep?.index_show.orEmpty() },
-                            durationText = s.badge.orEmpty(),
-                            aid = s.first_ep,
-                            seasonId = s.season_id
-                        )
-                    }
+                    val list = response?.data?.list.orEmpty().map { MediaCardMapper.fromFollowingSeries(it) }
                     adapter.submitList(list, append)
                     animateListIn(append)
                 }

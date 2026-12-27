@@ -1,12 +1,17 @@
 package tv.bbll.revive.ui.adapter
 
+import tv.bbll.revive.model.lane.LaneItemModel
 import tv.bbll.revive.model.live.LiveRoomItem
+import tv.bbll.revive.model.search.SearchItemModel
+import tv.bbll.revive.model.search.SearchType
+import tv.bbll.revive.model.series.SeriesModel
 import tv.bbll.revive.model.video.HistoryVideoModel
 import tv.bbll.revive.model.video.VideoModel
+import tv.bbll.revive.network.BiliExtApi
 import tv.bbll.revive.util.FormatUtils
 
 /**
- * Centralized mappers from Bilibili API POJOs to UI [MediaCardItem].
+ * Centralized mappers from Bilibili API POJOs / ext models to UI [MediaCardItem].
  */
 object MediaCardMapper {
 
@@ -70,4 +75,85 @@ object MediaCardMapper {
         isLive = true,
         roomId = r.roomid
     )
+
+    fun fromLaneItem(s: LaneItemModel): MediaCardItem = MediaCardItem(
+        title = s.title.orEmpty(),
+        coverUrl = s.cover.orEmpty(),
+        upName = s.subTitle.orEmpty().ifEmpty { s.desc.orEmpty() },
+        durationText = s.new_ep?.index_show.orEmpty(),
+        aid = s.oid
+    )
+
+    fun fromFollowingSeries(s: SeriesModel): MediaCardItem = MediaCardItem(
+        title = s.title.orEmpty(),
+        coverUrl = s.horizontal_cover_16_9.orEmpty().ifEmpty { s.cover.orEmpty() },
+        upName = s.progress.orEmpty().ifEmpty { s.new_ep?.index_show.orEmpty() },
+        durationText = s.badge.orEmpty(),
+        aid = s.first_ep,
+        seasonId = s.season_id
+    )
+
+    fun fromUserVideo(v: BiliExtApi.UserVideoEntry, fallbackAuthor: String = ""): MediaCardItem = MediaCardItem(
+        title = v.title,
+        coverUrl = v.cover,
+        upName = v.author.ifEmpty { fallbackAuthor },
+        pubTimeText = FormatUtils.formatRelativeTime(v.createdSec),
+        playCountText = FormatUtils.formatCount(v.playCount),
+        danmakuText = FormatUtils.formatCount(v.danmakuCount),
+        durationText = v.durationText,
+        bvid = v.bvid,
+        aid = v.aid,
+        cid = 0L,
+        pubTimestampSec = v.createdSec
+    )
+
+    fun fromCollectionVideo(v: BiliExtApi.CollectionVideoEntry, upName: String): MediaCardItem = MediaCardItem(
+        title = v.title,
+        coverUrl = v.cover,
+        upName = upName,
+        playCountText = FormatUtils.formatCount(v.viewCount),
+        durationText = FormatUtils.formatDuration(v.durationSec),
+        bvid = v.bvid,
+        aid = v.aid,
+        cid = 0L
+    )
+
+    fun fromSpaceDynamicVideo(v: BiliExtApi.SpaceDynamicVideo, upName: String): MediaCardItem = MediaCardItem(
+        title = v.title,
+        coverUrl = v.cover,
+        upName = upName,
+        playCountText = v.playText,
+        danmakuText = v.danmakuText,
+        durationText = v.durationText,
+        bvid = v.bvid,
+        aid = v.aid,
+        cid = 0L
+    )
+
+    fun fromSearchItem(s: SearchItemModel, searchType: SearchType, cleanTitle: String): MediaCardItem {
+        val cover = when (searchType) {
+            SearchType.User -> s.upic.orEmpty().ifEmpty { s.pic.orEmpty() }
+            SearchType.Animation, SearchType.FilmAndTv, SearchType.LiveRoom -> s.cover.orEmpty().ifEmpty { s.pic.orEmpty() }
+            else -> s.pic.orEmpty()
+        }
+        val ownerText = when (searchType) {
+            SearchType.LiveRoom -> s.uname.orEmpty()
+            SearchType.User -> s.desc.orEmpty()
+            SearchType.Animation, SearchType.FilmAndTv -> s.index_show.orEmpty()
+            else -> s.author.orEmpty()
+        }
+        return MediaCardItem(
+            title = cleanTitle,
+            coverUrl = cover,
+            upName = ownerText,
+            pubTimeText = if (searchType == SearchType.Video) FormatUtils.formatRelativeTime(s.pubdate) else "",
+            playCountText = if (searchType == SearchType.Video) FormatUtils.formatCount(s.play) else "",
+            danmakuText = if (searchType == SearchType.Video) FormatUtils.formatCount(s.video_review) else "",
+            durationText = if (searchType == SearchType.Video) s.duration.orEmpty() else s.index_show.orEmpty(),
+            bvid = if (searchType == SearchType.User) s.mid.orEmpty() else s.bvid.orEmpty(),
+            aid = if (s.aid > 0L) s.aid else s.id,
+            isLive = (searchType == SearchType.LiveRoom),
+            roomId = s.roomid
+        )
+    }
 }

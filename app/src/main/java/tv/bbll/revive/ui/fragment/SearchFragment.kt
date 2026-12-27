@@ -41,6 +41,7 @@ import tv.bbll.revive.network.response.HotWordWrapper
 import tv.bbll.revive.network.response.SearchResponseWrapper
 import tv.bbll.revive.ui.MainActivity
 import tv.bbll.revive.ui.adapter.MediaCardItem
+import tv.bbll.revive.ui.adapter.MediaCardMapper
 import tv.bbll.revive.ui.adapter.VideoGridAdapter
 import tv.bbll.revive.ui.view.keyboard.KeyboardView
 import tv.bbll.revive.data.prefs.AppPreferences
@@ -502,31 +503,7 @@ class SearchFragment : Fragment() {
                             else -> s.title.orEmpty()
                         }
                         val cleanTitle = Html.fromHtml(rawTitle, Html.FROM_HTML_MODE_LEGACY).toString()
-                        val cover = when (currentSearchType) {
-                            SearchType.User -> s.upic.orEmpty().ifEmpty { s.pic.orEmpty() }
-                            SearchType.Animation, SearchType.FilmAndTv -> s.cover.orEmpty().ifEmpty { s.pic.orEmpty() }
-                            SearchType.LiveRoom -> s.cover.orEmpty().ifEmpty { s.pic.orEmpty() }
-                            else -> s.pic.orEmpty()
-                        }
-                        val ownerText = when (currentSearchType) {
-                            SearchType.LiveRoom -> s.uname.orEmpty()
-                            SearchType.User -> s.desc.orEmpty()
-                            SearchType.Animation, SearchType.FilmAndTv -> s.index_show.orEmpty()
-                            else -> s.author.orEmpty()
-                        }
-                        MediaCardItem(
-                            title = cleanTitle,
-                            coverUrl = cover,
-                            upName = ownerText,
-                            pubTimeText = if (currentSearchType == SearchType.Video) FormatUtils.formatRelativeTime(s.pubdate) else "",
-                            playCountText = if (currentSearchType == SearchType.Video) FormatUtils.formatCount(s.play) else "",
-                            danmakuText = if (currentSearchType == SearchType.Video) FormatUtils.formatCount(s.video_review) else "",
-                            durationText = if (currentSearchType == SearchType.Video) s.duration.orEmpty() else s.index_show.orEmpty(),
-                            bvid = if (currentSearchType == SearchType.User) s.mid.orEmpty() else s.bvid.orEmpty(),
-                            aid = if (s.aid > 0L) s.aid else s.id,
-                            isLive = (currentSearchType == SearchType.LiveRoom),
-                            roomId = s.roomid
-                        )
+                        MediaCardMapper.fromSearchItem(s, currentSearchType, cleanTitle)
                     }
                     searchHasMore = items.size >= 15
                     if (!append) {

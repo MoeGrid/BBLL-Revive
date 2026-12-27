@@ -66,12 +66,25 @@ object ThemePalette {
 
     // Shared semantic surface / text tokens for programmatic TV dialogs & cards
     val surfacePanelColor: Int get() = Color.parseColor("#F51E212B")
+    val surfacePanelDarkColor: Int get() = Color.parseColor("#F51A1D24")
     val surfaceCardColor: Int get() = Color.parseColor("#1FFFFFFF")
     val surfaceCardFocusedColor: Int get() = Color.parseColor("#33FFFFFF")
     val surfaceSubBoxColor: Int get() = Color.parseColor("#55000000")
+    val surfaceChipColor: Int get() = Color.parseColor("#2AFFFFFF")
+    val surfaceChipDisabledColor: Int get() = Color.parseColor("#14FFFFFF")
+    val surfaceButtonMutedColor: Int get() = Color.parseColor("#22FFFFFF")
+    val surfaceStatusBarColor: Int get() = Color.parseColor("#FF252936")
+    val surfaceLogBgColor: Int get() = Color.parseColor("#FF0F1117")
+    val borderSubtleColor: Int get() = Color.parseColor("#33FFFFFF")
+    val borderMediumColor: Int get() = Color.parseColor("#44FFFFFF")
+    val dividerSubtleColor: Int get() = Color.parseColor("#22FFFFFF")
     val textBodyColor: Int get() = Color.parseColor("#F2FFFFFF")
     val textSecondaryColor: Int get() = Color.parseColor("#CCFFFFFF")
     val textMutedColor: Int get() = Color.parseColor("#99FFFFFF")
+    val textHintColor: Int get() = Color.parseColor("#FFB8C0D4")
+    val textEmptyColor: Int get() = Color.parseColor("#AAB2C0")
+    val dangerNormalColor: Int get() = Color.parseColor("#44E53935")
+    val dangerFocusColor: Int get() = Color.parseColor("#FFE53935")
 
     /** Creates a rounded [android.graphics.drawable.GradientDrawable] with optional stroke. */
     fun roundedDrawable(

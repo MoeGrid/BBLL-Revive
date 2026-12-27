@@ -1956,21 +1956,7 @@ class UserProfileDialog(
                 videosLoadedOnce = true
                 if (activeTab == Tab.VIDEOS) progressBar.visibility = View.GONE
                 videosHasMore = res.hasMore
-                val cards = res.entries.map { v ->
-                    MediaCardItem(
-                        title = v.title,
-                        coverUrl = v.cover,
-                        upName = v.author.ifEmpty { displayName },
-                        pubTimeText = tv.bbll.revive.util.FormatUtils.formatRelativeTime(v.createdSec),
-                        playCountText = FormatUtils.formatCount(v.playCount),
-                        danmakuText = FormatUtils.formatCount(v.danmakuCount),
-                        durationText = v.durationText,
-                        bvid = v.bvid,
-                        aid = v.aid,
-                        cid = 0L,
-                        pubTimestampSec = v.createdSec
-                    )
-                }
+                val cards = res.entries.map { MediaCardMapper.fromUserVideo(it, fallbackAuthor = displayName) }
                 val startIdx = if (append) videosAdapter.itemCount else 0
                 handleVideosPageLoaded(startIdx, cards, append)
                 return@launch
@@ -2258,18 +2244,7 @@ class UserProfileDialog(
                 return@launch
             }
             colVideosHasMore = res.hasMore
-            val cards = res.entries.map { v ->
-                MediaCardItem(
-                    title = v.title,
-                    coverUrl = v.cover,
-                    upName = displayName,
-                    playCountText = FormatUtils.formatCount(v.viewCount),
-                    durationText = FormatUtils.formatDuration(v.durationSec),
-                    bvid = v.bvid,
-                    aid = v.aid,
-                    cid = 0L
-                )
-            }
+            val cards = res.entries.map { MediaCardMapper.fromCollectionVideo(it, displayName) }
             collectionVideosAdapter.submitList(cards, append)
             if (!append && collectionVideosAdapter.itemCount == 0) {
                 showEmpty("该合集暂无视频")
@@ -2312,19 +2287,7 @@ class UserProfileDialog(
         val isForwardedVideo = (entry.video == null && entry.origVideo != null)
         val videoAuthor = if (isForwardedVideo) entry.origAuthorName.ifEmpty { displayName } else displayName
         dismiss()
-        onSelectVideo(
-            MediaCardItem(
-                title = v.title,
-                coverUrl = v.cover,
-                upName = videoAuthor,
-                playCountText = v.playText,
-                danmakuText = v.danmakuText,
-                durationText = v.durationText,
-                bvid = v.bvid,
-                aid = v.aid,
-                cid = 0L
-            )
-        )
+        onSelectVideo(MediaCardMapper.fromSpaceDynamicVideo(v, videoAuthor))
     }
 
     private fun toggleDynamicLike(entry: BiliExtApi.SpaceDynamicEntry, pos: Int) {

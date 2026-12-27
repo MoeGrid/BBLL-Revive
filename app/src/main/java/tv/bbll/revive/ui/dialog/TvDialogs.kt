@@ -90,6 +90,32 @@ object TvDialogs {
         }
     }
 
+    fun attachDpadScrollToView(
+        scrollView: ScrollView,
+        stepDp: Float = 240f,
+        allowUpEscapeAtTop: Boolean = true
+    ) {
+        val stepPx = (stepDp * scrollView.context.resources.displayMetrics.density).toInt()
+        scrollView.setOnKeyListener { _, keyCode, event ->
+            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    scrollView.smoothScrollBy(0, stepPx)
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (!allowUpEscapeAtTop || scrollView.scrollY > 0) {
+                        scrollView.smoothScrollBy(0, -stepPx)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
+    }
+
     fun makeActionButton(
         context: Context,
         label: String,

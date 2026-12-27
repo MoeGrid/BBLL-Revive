@@ -562,20 +562,7 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
                 if (res != null && res.ok) {
                     loading = false
                     hasMore = res.hasMore
-                    val cards = res.entries.map { v ->
-                        MediaCardItem(
-                            title = v.title,
-                            coverUrl = v.cover,
-                            upName = v.author,
-                            pubTimeText = tv.bbll.revive.util.FormatUtils.formatRelativeTime(v.createdSec),
-                            playCountText = FormatUtils.formatCount(v.playCount),
-                            danmakuText = FormatUtils.formatCount(v.danmakuCount),
-                            durationText = v.durationText,
-                            bvid = v.bvid,
-                            aid = v.aid,
-                            cid = 0L
-                        )
-                    }
+                    val cards = res.entries.map { MediaCardMapper.fromUserVideo(it) }
                     videoAdapter.submitList(cards, append)
                     if (!append) animateRightIn()
                     return@launch

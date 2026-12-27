@@ -6,7 +6,6 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
@@ -23,15 +22,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import tv.bbll.revive.network.BiliExtApi
+import tv.bbll.revive.network.BiliExtApi.ApiOpResult
 import tv.bbll.revive.network.BiliExtApi.CommentEntry
+import tv.bbll.revive.network.BiliExtApi.CommentPageResult
 import tv.bbll.revive.ui.adapter.CommentListAdapter
+import tv.bbll.revive.ui.comments.CommentsSessionController
 import tv.bbll.revive.util.ThemePalette
+import tv.bbll.revive.util.dp
+import tv.bbll.revive.util.dpF
 
 /**
- * TV-friendly comments dialog for user dynamics, matching the player comments experience
- * (hot/new sort, pagination, sub-reply threads, and long-press comment like).
+ * TV-friendly comments dialog for user dynamics, backed by [CommentsSessionController]
+ * and [CommentListAdapter] so sort, pagination, sub-reply threads, and long-press likes
+ * stay identical to the player comments panel.
  */
 class DynamicCommentsDialog(
     context: Context,
@@ -42,12 +46,6 @@ class DynamicCommentsDialog(
 ) : Dialog(context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-
-    private var sortMode = 2 // 2=hot, 0=new
-    private var page = 1
-    private var totalPages = 1
-    private var activeThreadRoot: CommentEntry? = null
-    private var threadPage = 1
 
     private lateinit var titleTv: TextView
     private lateinit var hotBtn: TextView
@@ -60,6 +58,7 @@ class DynamicCommentsDialog(
     private lateinit var pageInfoTv: TextView
     private lateinit var nextBtn: TextView
     private lateinit var adapter: CommentListAdapter
+    private lateinit var session: CommentsSessionController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,7 +78,7 @@ class DynamicCommentsDialog(
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = (12f * dp).toInt() }
+            ).apply { bottomMargin = context.dp(12f) }
         }
         titleTv = TextView(context).apply {
             text = "动态评论"
@@ -89,44 +88,32 @@ class DynamicCommentsDialog(
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         backThreadBtn = TvDialogs.makeActionButton(
-            context, "← 返回主评", Color.parseColor("#33FFFFFF"), focusColor, 14f, 6f, 13f
-        ) { exitThread() }.apply {
+            context, "← 返回主评", ThemePalette.surfaceCardFocusedColor, focusColor, 14f, 6f, 13f
+        ) { session.exitThread() }.apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = (8f * dp).toInt() }
+            ).apply { marginEnd = context.dp(8f) }
         }
         hotBtn = TvDialogs.makeActionButton(
             context, "最热", activeColor, focusColor, 14f, 6f, 13f
-        ) {
-            activeThreadRoot = null
-            sortMode = 2
-            page = 1
-            updateSortStyles(activeColor)
-            loadMainComments()
-        }.apply {
+        ) { session.selectSort(CommentsSessionController.SORT_HOT) }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = (8f * dp).toInt() }
+            ).apply { marginEnd = context.dp(8f) }
         }
         newBtn = TvDialogs.makeActionButton(
-            context, "最新", Color.parseColor("#2AFFFFFF"), focusColor, 14f, 6f, 13f
-        ) {
-            activeThreadRoot = null
-            sortMode = 0
-            page = 1
-            updateSortStyles(activeColor)
-            loadMainComments()
-        }.apply {
+            context, "最新", ThemePalette.surfaceChipColor, focusColor, 14f, 6f, 13f
+        ) { session.selectSort(CommentsSessionController.SORT_NEW) }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = (8f * dp).toInt() }
+            ).apply { marginEnd = context.dp(8f) }
         }
         val closeBtn = TvDialogs.makeActionButton(
-            context, "关闭", Color.parseColor("#2AFFFFFF"), focusColor, 16f, 6f, 13f
+            context, "关闭", ThemePalette.surfaceChipColor, focusColor, 16f, 6f, 13f
         ) { dismiss() }
 
         headerRow.addView(titleTv)
@@ -146,41 +133,103 @@ class DynamicCommentsDialog(
         recyclerView = RecyclerView(context).apply {
             layoutManager = LinearLayoutManager(context)
             clipToPadding = false
-            setPadding(0, 0, 0, (12f * dp).toInt())
+            setPadding(0, 0, 0, context.dp(12f))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
+        session = CommentsSessionController(
+            scope = scope,
+            dataSource = CommentsSessionController.fromBiliExtApi(biliExtApi),
+            oidProvider = { oid },
+            replyType = replyType,
+            isHostAlive = { isShowing },
+            callbacks = object : CommentsSessionController.Callbacks {
+                override fun onModeChanged(inThread: Boolean, sortMode: Int) {
+                    backThreadBtn.visibility = if (inThread) View.VISIBLE else View.GONE
+                    hotBtn.visibility = if (inThread) View.GONE else View.VISIBLE
+                    newBtn.visibility = if (inThread) View.GONE else View.VISIBLE
+                    updateSortStyles(activeColor, sortMode)
+                }
+
+                override fun onLoading(inThread: Boolean, threadRoot: CommentEntry?) {
+                    progressBar.visibility = View.VISIBLE
+                    emptyTv.visibility = View.GONE
+                }
+
+                override fun onMainLoaded(result: CommentPageResult, page: Int, totalPages: Int) {
+                    progressBar.visibility = View.GONE
+                    titleTv.text = "动态评论 (${result.totalCount})"
+                    pageInfoTv.text = "$page / $totalPages"
+                    adapter.submit(result.entries, isThread = false)
+                    if (result.entries.isEmpty()) {
+                        emptyTv.text = "暂无评论"
+                        emptyTv.visibility = View.VISIBLE
+                    } else {
+                        focusFirstItem()
+                    }
+                }
+
+                override fun onThreadLoaded(
+                    root: CommentEntry,
+                    result: CommentPageResult,
+                    page: Int,
+                    totalPages: Int
+                ) {
+                    progressBar.visibility = View.GONE
+                    titleTv.text = "回复详情 (${result.totalCount})"
+                    pageInfoTv.text = "$page / $totalPages"
+                    adapter.submit(result.entries, isThread = true)
+                    focusFirstItem()
+                }
+
+                override fun onError(inThread: Boolean, message: String) {
+                    progressBar.visibility = View.GONE
+                    val fallback = if (inThread) "楼中楼加载失败" else "评论加载失败"
+                    emptyTv.text = message.ifEmpty { fallback }
+                    emptyTv.visibility = View.VISIBLE
+                    if (!inThread) adapter.submit(emptyList(), isThread = false)
+                }
+
+                override fun onLikeToggled(entry: CommentEntry, position: Int, result: ApiOpResult) {
+                    if (result.ok) {
+                        adapter.notifyItemChanged(position)
+                        Toast.makeText(
+                            context,
+                            if (entry.isLiked) "已点赞" else "已取消点赞",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+
         adapter = CommentListAdapter(
             dp = dp,
             focusColor = focusColor,
             accentColor = accentColor,
             userAgentProvider = { userAgent },
-            onOpenThread = { entry ->
-                if (activeThreadRoot == null && entry.subReplyCount > 0 && entry.rpid > 0L) {
-                    activeThreadRoot = entry
-                    threadPage = 1
-                    loadThreadComments(entry)
-                }
-            },
+            onOpenThread = { entry -> session.openThread(entry) },
             onViewImages = { pictures, startIdx ->
                 TvImageViewer.show(context, scope, pictures, startIdx, userAgent)
             },
-            onToggleLike = { entry, pos -> toggleLike(entry, pos) }
+            onToggleLike = { entry, pos -> session.toggleLike(entry, pos) }
         )
         recyclerView.adapter = adapter
         contentArea.addView(recyclerView)
 
         progressBar = ProgressBar(context).apply {
             indeterminateTintList = ColorStateList.valueOf(ThemePalette.spinnerTintColor(context))
-            layoutParams = FrameLayout.LayoutParams((42f * dp).toInt(), (42f * dp).toInt(), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(context.dp(42f), context.dp(42f), Gravity.CENTER)
         }
         contentArea.addView(progressBar)
 
         emptyTv = TextView(context).apply {
             textSize = 15f
-            setTextColor(Color.parseColor("#AAB2C0"))
+            setTextColor(ThemePalette.textEmptyColor)
             gravity = Gravity.CENTER
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(
@@ -198,42 +247,20 @@ class DynamicCommentsDialog(
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (10f * dp).toInt() }
+            ).apply { topMargin = context.dp(10f) }
         }
         prevBtn = TvDialogs.makeActionButton(
-            context, "上一页", Color.parseColor("#2AFFFFFF"), focusColor, 18f, 7f, 13f
-        ) {
-            val rootEntry = activeThreadRoot
-            if (rootEntry != null) {
-                if (threadPage > 1) {
-                    threadPage--
-                    loadThreadComments(rootEntry)
-                }
-            } else if (page > 1) {
-                page--
-                loadMainComments()
-            }
-        }
+            context, "上一页", ThemePalette.surfaceChipColor, focusColor, 18f, 7f, 13f
+        ) { session.prevPage() }
         pageInfoTv = TextView(context).apply {
             text = "1 / 1"
             textSize = 14f
-            setTextColor(Color.parseColor("#CCFFFFFF"))
-            setPadding((18f * dp).toInt(), 0, (18f * dp).toInt(), 0)
+            setTextColor(ThemePalette.textSecondaryColor)
+            setPadding(context.dp(18f), 0, context.dp(18f), 0)
         }
         nextBtn = TvDialogs.makeActionButton(
-            context, "下一页", Color.parseColor("#2AFFFFFF"), focusColor, 18f, 7f, 13f
-        ) {
-            val rootEntry = activeThreadRoot
-            if (rootEntry != null) {
-                if (threadPage < totalPages) {
-                    threadPage++
-                    loadThreadComments(rootEntry)
-                }
-            } else if (page < totalPages) {
-                page++
-                loadMainComments()
-            }
-        }
+            context, "下一页", ThemePalette.surfaceChipColor, focusColor, 18f, 7f, 13f
+        ) { session.nextPage() }
         pagerRow.addView(prevBtn)
         pagerRow.addView(pageInfoTv)
         pagerRow.addView(nextBtn)
@@ -241,129 +268,50 @@ class DynamicCommentsDialog(
 
         setContentView(root)
         hotBtn.requestFocus()
-        loadMainComments()
+        session.resetAndLoadMain()
     }
 
     override fun onStart() {
         super.onStart()
         val dm = context.resources.displayMetrics
-        val targetW = (dm.widthPixels * 0.68f).toInt().coerceAtLeast((620f * dm.density).toInt())
-        val targetH = (dm.heightPixels * 0.84f).toInt().coerceAtLeast((460f * dm.density).toInt())
+        val targetW = (dm.widthPixels * 0.68f).toInt().coerceAtLeast(context.dp(620f))
+        val targetH = (dm.heightPixels * 0.84f).toInt().coerceAtLeast(context.dp(460f))
         window?.setLayout(targetW, targetH)
     }
 
     override fun onStop() {
+        session.cancel()
         scope.cancel()
         super.onStop()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && activeThreadRoot != null) {
-            exitThread()
+        if (keyCode == KeyEvent.KEYCODE_BACK && session.exitThread()) {
             return true
         }
         return super.onKeyDown(keyCode, event)
     }
 
-    private fun updateSortStyles(activeColor: Int) {
-        val dp = context.resources.displayMetrics.density
+    private fun focusFirstItem() {
+        recyclerView.scrollToPosition(0)
+        recyclerView.post {
+            recyclerView.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+        }
+    }
+
+    private fun updateSortStyles(activeColor: Int, sortMode: Int) {
+        val radius = context.dpF(8f)
         val focusColor = ThemePalette.focusHighlightColor(context)
-        val inactiveColor = Color.parseColor("#2AFFFFFF")
+        val inactiveColor = ThemePalette.surfaceChipColor
         fun applyBtn(btn: TextView, selected: Boolean) {
-            val normalBg = GradientDrawable().apply {
-                setColor(if (selected) activeColor else inactiveColor)
-                cornerRadius = 8f * dp
-            }
-            val focusBg = GradientDrawable().apply {
-                setColor(focusColor)
-                cornerRadius = 8f * dp
-            }
-            btn.background = if (btn.hasFocus()) focusBg else normalBg
-            btn.setOnFocusChangeListener { v, hasFocus ->
-                v.background = if (hasFocus) focusBg else normalBg
-            }
+            ThemePalette.bindFocusBackground(
+                view = btn,
+                normal = ThemePalette.roundedDrawable(if (selected) activeColor else inactiveColor, radius),
+                focused = ThemePalette.roundedDrawable(focusColor, radius)
+            )
             btn.setTextColor(if (selected) Color.WHITE else Color.parseColor("#AAFFFFFF"))
         }
-        applyBtn(hotBtn, sortMode == 2)
-        applyBtn(newBtn, sortMode == 0)
-    }
-
-    private fun exitThread() {
-        activeThreadRoot = null
-        backThreadBtn.visibility = View.GONE
-        hotBtn.visibility = View.VISIBLE
-        newBtn.visibility = View.VISIBLE
-        loadMainComments()
-    }
-
-    private fun loadMainComments() {
-        progressBar.visibility = View.VISIBLE
-        emptyTv.visibility = View.GONE
-        scope.launch {
-            val res = biliExtApi.fetchComments(oid, sortMode, page, replyType)
-            if (!isShowing || activeThreadRoot != null) return@launch
-            progressBar.visibility = View.GONE
-            if (!res.ok) {
-                emptyTv.text = res.errorMessage.ifEmpty { "评论加载失败" }
-                emptyTv.visibility = View.VISIBLE
-                adapter.submit(emptyList(), isThread = false)
-                return@launch
-            }
-            titleTv.text = "动态评论 (${res.totalCount})"
-            totalPages = res.totalPages
-            pageInfoTv.text = "$page / $totalPages"
-            adapter.submit(res.entries, isThread = false)
-            if (res.entries.isEmpty()) {
-                emptyTv.text = "暂无评论"
-                emptyTv.visibility = View.VISIBLE
-            } else {
-                recyclerView.scrollToPosition(0)
-                recyclerView.post {
-                    recyclerView.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                }
-            }
-        }
-    }
-
-    private fun loadThreadComments(rootEntry: CommentEntry) {
-        backThreadBtn.visibility = View.VISIBLE
-        hotBtn.visibility = View.GONE
-        newBtn.visibility = View.GONE
-        progressBar.visibility = View.VISIBLE
-        emptyTv.visibility = View.GONE
-        scope.launch {
-            val res = biliExtApi.fetchCommentThread(oid, rootEntry, threadPage, replyType)
-            if (!isShowing || activeThreadRoot?.rpid != rootEntry.rpid) return@launch
-            progressBar.visibility = View.GONE
-            if (!res.ok) {
-                emptyTv.text = res.errorMessage.ifEmpty { "楼中楼加载失败" }
-                emptyTv.visibility = View.VISIBLE
-                return@launch
-            }
-            titleTv.text = "回复详情 (${res.totalCount})"
-            totalPages = res.totalPages
-            pageInfoTv.text = "$threadPage / $totalPages"
-            adapter.submit(res.entries, isThread = true)
-            recyclerView.scrollToPosition(0)
-            recyclerView.post {
-                recyclerView.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-            }
-        }
-    }
-
-    private fun toggleLike(entry: CommentEntry, pos: Int) {
-        val targetLike = !entry.isLiked
-        scope.launch {
-            val res = biliExtApi.toggleCommentLike(oid, entry.rpid, targetLike, replyType)
-            if (!isShowing) return@launch
-            if (res.ok) {
-                entry.isLiked = targetLike
-                entry.likes = (entry.likes + if (targetLike) 1 else -1).coerceAtLeast(0)
-                adapter.notifyItemChanged(pos)
-                Toast.makeText(context, if (targetLike) "已点赞" else "已取消点赞", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
-            }
-        }
+        applyBtn(hotBtn, sortMode == CommentsSessionController.SORT_HOT)
+        applyBtn(newBtn, sortMode == CommentsSessionController.SORT_NEW)
     }
 }
