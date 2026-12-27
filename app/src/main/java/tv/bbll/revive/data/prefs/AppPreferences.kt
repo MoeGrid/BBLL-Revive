@@ -186,15 +186,15 @@ class AppPreferences(private val context: Context) {
         set(value) = PrefUtil.putString(context, KEY_CAST_UUID, value)
 
     var logMinLevel: String
-        get() = PrefUtil.getString(context, KEY_LOG_MIN_LEVEL, "I")
+        get() = PrefUtil.getString(context, KEY_LOG_MIN_LEVEL, "E")
         set(value) = PrefUtil.putString(context, KEY_LOG_MIN_LEVEL, value)
 
     var logRecordHttp: Boolean
-        get() = PrefUtil.getBoolean(context, KEY_LOG_RECORD_HTTP, true)
+        get() = PrefUtil.getBoolean(context, KEY_LOG_RECORD_HTTP, false)
         set(value) = PrefUtil.putBoolean(context, KEY_LOG_RECORD_HTTP, value)
 
     var logMaxEntries: Int
-        get() = PrefUtil.getInt(context, KEY_LOG_MAX_ENTRIES, 2000)
+        get() = PrefUtil.getInt(context, KEY_LOG_MAX_ENTRIES, 500)
         set(value) = PrefUtil.putInt(context, KEY_LOG_MAX_ENTRIES, value)
 
     fun enforceCacheLimit(cacheDir: File?) {

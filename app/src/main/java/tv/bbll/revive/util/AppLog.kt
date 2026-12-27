@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
  * `/logs/crash`). Works even on TV ROMs (like XGIMI Android 8.0) that block `adb logcat`.
  */
 object AppLog {
-    private const val DEFAULT_MAX_ENTRIES = 2000
+    private const val DEFAULT_MAX_ENTRIES = 500
     private const val CRASH_FILE_NAME = "last_crash.log"
 
     enum class Level(val code: Char, val priority: Int) {
@@ -54,9 +54,9 @@ object AppLog {
     @Volatile
     private var maxEntriesLimit: Int = DEFAULT_MAX_ENTRIES
     @Volatile
-    private var minRecordLevel: Level = Level.I
+    private var minRecordLevel: Level = Level.E
     @Volatile
-    private var recordHttpEnabled: Boolean = true
+    private var recordHttpEnabled: Boolean = false
     @Volatile
     private var crashFile: File? = null
     @Volatile
@@ -139,7 +139,7 @@ object AppLog {
         durationMs: Long,
         errorMsg: String?
     ) {
-        if (!recordHttpEnabled && errorMsg == null && httpCode < 400) return
+        if (!recordHttpEnabled) return
         val lower = rawUrl.lowercase(Locale.US)
         val isMediaAsset = lower.contains("hdslb.com/") ||
             lower.contains("bilivideo.com/") ||

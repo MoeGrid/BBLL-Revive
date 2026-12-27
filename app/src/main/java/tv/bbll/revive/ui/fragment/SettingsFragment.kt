@@ -490,9 +490,9 @@ class SettingsFragment : Fragment() {
                 } else {
                     "开启投屏服务后可用"
                 }
-                val levelCodes = listOf("D", "I", "W", "E")
-                val levelLabels = listOf("DEBUG (全部)", "INFO", "WARN", "ERROR")
-                val curLevelLabel = levelLabels.getOrElse(levelCodes.indexOf(appPrefs.logMinLevel)) { "DEBUG (全部)" }
+                val levelCodes = listOf("E", "W", "I", "D")
+                val levelLabels = listOf("ERROR (最克制)", "WARN", "INFO", "DEBUG (全部)")
+                val curLevelLabel = levelLabels.getOrElse(levelCodes.indexOf(appPrefs.logMinLevel)) { "ERROR (最克制)" }
                 listOf(
                     SettingRow("查看应用日志", "${AppLog.count()} 条") {
                         AppLogDialog.show(ctx, AppLogDialog.Mode.APP) {
@@ -524,7 +524,7 @@ class SettingsFragment : Fragment() {
                     },
                     SettingRow("日志缓存上限", "${appPrefs.logMaxEntries} 条") { pos ->
                         val opts = listOf(500, 1000, 2000, 5000)
-                        val curIdx = opts.indexOf(appPrefs.logMaxEntries).let { if (it >= 0) it else 2 }
+                        val curIdx = opts.indexOf(appPrefs.logMaxEntries).let { if (it >= 0) it else 0 }
                         showOptionDialog("日志缓存上限", opts.map { "$it 条" }, curIdx) { idx ->
                             appPrefs.logMaxEntries = opts[idx]
                             AppLog.applyConfig(appPrefs.logMinLevel, appPrefs.logMaxEntries, appPrefs.logRecordHttp)
