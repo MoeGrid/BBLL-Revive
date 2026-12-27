@@ -7,23 +7,24 @@
 | Task / Feature | Primary File(s) |
 | :--- | :--- |
 | App entry, tabs, theme, fullscreen, multi-account, startup update check | `ui/MainActivity.kt` |
-| Strongly-typed prefs SSOT (`"BLBL"` SP), cache LRU, quality/danmaku mappers | `data/prefs/AppPreferences.kt` |
+| Strongly-typed prefs SSOT (`"BLBL"` SP), cache LRU, quality/danmaku mappers, search history store | `data/prefs/AppPreferences.kt`, `data/prefs/SearchHistoryStore.kt` |
 | Multi-account persistence (`"BBLL_ACCOUNTS"`) & switcher dialog | `data/account/AccountManager.kt`, `ui/dialog/AccountSwitchDialog.kt`, `ui/dialog/UserProfileDialog.kt` |
-| Unified UP / self profile card (uploads, dynamics, collections) | `ui/dialog/UserProfileDialog.kt`, `ui/dialog/profile/ProfileDynamicAdapter.kt`, `ui/dialog/profile/ProfileCollectionAdapter.kt`, `ui/dialog/FollowersDialog.kt` |
+| Unified UP / self profile card (uploads, dynamics, collections, date filter, quick-jump, focus) | `ui/dialog/UserProfileDialog.kt`, `ui/dialog/profile/` (`ProfileHeaderController`, `VideoDateFilterDialog`, `ProfileQuickJumpRail`, `ProfileFocusCoordinator`, `ProfileDynamicAdapter`, `ProfileCollectionAdapter`), `ui/dialog/FollowersDialog.kt` |
 | Legacy Retrofit/OkHttp (frozen—do not add new endpoints here), WBI signing, cookie snapshot/restore | `network/NetworkManager.java`, `network/ApiService.java` |
 | Coroutine Bilibili APIs & pure-JVM Gson parsers (all new HTTP endpoints go here) | `network/BiliExtApi.kt`, `network/BiliExtParsers.kt`, `network/GsonExt.kt` |
 | Zero-dependency `seg.so` Protobuf danmaku decoder | `network/DanmakuSegDecoder.kt` |
-| Player lifecycle, ExoPlayer, D-pad keys, heartbeat, cast bridge | `ui/player/VideoPlayerFragment.kt` |
-| Player sub-controllers (edit these instead of growing the fragment) | `PlayerMetadataController.kt`, `DescV2Parser.kt`, `PlayerSettingsMenuController.kt`, `PlayerDanmakuController.kt`, `EpisodeTreeBuilder.kt`, `ContinuationPlanner.kt`, `StreamSelector.kt`, `SubtitleController.kt`, `HighEnergyBarController.kt`, `SkipClipController.kt`, `PlayerCommentsController.kt`, `SeekHudOverlay.kt` |
-| Shared TV dialogs, image viewer, comments adapter, card mappers & formatters | `ui/dialog/TvDialogs.kt`, `ui/dialog/TvImageViewer.kt`, `ui/dialog/DynamicCommentsDialog.kt`, `ui/adapter/CommentListAdapter.kt`, `ui/adapter/MediaCardMapper.kt`, `util/FormatUtils.kt`, `util/ImageUrlUtils.kt` |
-| Settings sidebar & all preference rows | `ui/fragment/SettingsFragment.kt`, `res/layout/fragment_settings.xml` |
+| Player lifecycle, ExoPlayer, heartbeat, cast bridge | `ui/player/VideoPlayerFragment.kt` |
+| Player sub-controllers (edit these instead of growing the fragment) | `PlayerMetadataController.kt`, `PlayerSubtitleBinder.kt`, `PlayerMediaSourceBuilder.kt`, `PlayerKeyDispatcher.kt`, `PlayerRelatedController.kt`, `DescV2Parser.kt`, `PlayerSettingsMenuController.kt`, `PlayerDanmakuController.kt`, `EpisodeTreeBuilder.kt`, `ContinuationPlanner.kt`, `StreamSelector.kt`, `SubtitleController.kt`, `HighEnergyBarController.kt`, `SkipClipController.kt`, `PlayerCommentsController.kt`, `SeekHudOverlay.kt` |
+| Shared TV dialogs, image viewer, comments session/adapter, card mappers, grid focus & UI helpers | `ui/dialog/TvDialogs.kt`, `ui/dialog/TvImageViewer.kt`, `ui/comments/CommentsSessionController.kt`, `ui/dialog/DynamicCommentsDialog.kt`, `ui/adapter/CommentListAdapter.kt`, `ui/adapter/MediaCardMapper.kt`, `ui/view/GridFocusRecyclerView.kt`, `util/FormatUtils.kt`, `util/ImageUrlUtils.kt`, `util/UiMetricsExt.kt` |
+| Settings sidebar & typed per-section preference builders | `ui/fragment/SettingsFragment.kt`, `ui/fragment/SettingsSectionBuilder.kt`, `res/layout/fragment_settings.xml` |
+| All-series browser & dynamic year filter catalog | `ui/fragment/AllSeriesFragment.kt`, `ui/fragment/SeriesFilterCatalog.kt` |
 | Optional video detail screen (`showVideoDetail`, shares dual-pane tree episode picker) | `ui/fragment/VideoDetailFragment.kt` |
 | In-app GitHub Release updater (API + HTML fallback) | `update/AppUpdater.kt` |
 | Hardware codec / HDR / audio / RAM / storage detector | `util/DeviceCapabilityDetector.kt` |
-| Theme palette (focus highlight, active accent, spinner tint, page bg, placeholders) | `util/ThemePalette.kt`, `res/values/styles.xml` |
-| BiliLink LAN cast receiver (SSDP + NVA + payload parser + debug HTTP/dialog) | `cast/CastManager.kt`, `cast/CastPayloadParser.kt`, `cast/ui/CastDebugDialog.kt` |
-| Koin DI wiring | `AppController.kt` |
-| Local offline verification script (unit tests + Release R8 APK) | `scripts/verify.sh` |
+| Theme palette (focus highlight, active accent, spinner tint, page bg, placeholders, surface tokens) | `util/ThemePalette.kt`, `res/values/styles.xml` |
+| BiliLink LAN cast receiver & LAN debug/log HTTP console | `cast/CastManager.kt`, `cast/CastTcpServer.kt`, `cast/DebugHttpRouter.kt`, `cast/CastPayloadParser.kt`, `cast/ui/CastDebugDialog.kt`, `res/raw/debug_console.html` |
+| Koin DI wiring (`NetworkManager`, `BiliExtApi`, `AppPreferences`, `AccountManager`, `AppUpdater`, `AppState`, `CastManager`) | `AppController.kt` |
+| Local offline verification script (static hygiene guards + unit tests + Release R8 APK) | `scripts/verify.sh` |
 
 All paths above are relative to `app/src/main/java/tv/bbll/revive/` (except `res/` and `scripts/`).
 
@@ -42,7 +43,8 @@ All paths above are relative to `app/src/main/java/tv/bbll/revive/` (except `res
 
 ## 3. Non-Obvious Gotchas (Save Trial-and-Error)
 
-- **TV dialogs**: Prefer `TvDialogs` (`showOptionList`, `showConfirm`, `showScrollableText`, `createPanel` + `showWithWidthRatio` + `attachDpadScroll`) instead of raw `Dialog` / `AlertDialog`. Raw `Dialog` ignores `container.layoutParams.width` unless `window?.setLayout(...)` is called **after** `dialog.show()`, and `ScrollView` needs `isScrollbarFadingEnabled = false` + `KEYCODE_DPAD_UP/DOWN` interception.
+- **TV dialogs**: Prefer `TvDialogs` (`showOptionList`, `showConfirm`, `showScrollableText`, `createPanel` + `showWithWidthRatio` + `attachDpadScroll` / `attachDpadScrollToView`) instead of raw `Dialog` / `AlertDialog`. Raw `Dialog` ignores `container.layoutParams.width` unless `window?.setLayout(...)` is called **after** `dialog.show()`, and `ScrollView` needs `isScrollbarFadingEnabled = false` + `KEYCODE_DPAD_UP/DOWN` interception.
+- **Static hygiene guards**: `scripts/verify.sh` enforces no `GlobalScope`, no `org.json.*` in Kotlin files (use Gson `JsonParser`/`JsonObject` + `GsonExt`), no direct `PrefUtil.` calls outside `AppPreferences`/`AppState`/`NetworkManager`, and no bare `.printStackTrace()` (use `AppLog.w/e`).
 - **Dynamic dimen lookup**: `HighEnergyProgressView.java` looks up `@dimen/px20` dynamically via `getResources().getIdentifier("px20", "dimen", ...)`. Never prune `px20` from `res/values/dimens.xml`.
 - **Offline Gradle cache**: Do not enable `buildFeatures.viewBinding = true` without first caching `androidx.databinding:viewbinding`—the local offline toolchain under `../tools/.gradle` does not include it. Also keep explicit `androidx.activity:activity-ktx:1.9.2` and `androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.5` in `app/build.gradle.kts` to pin transitive versions to the offline cache.
 - **R8 & Gson safety**: `proguard-rules.pro` only keeps `tv.bbll.revive.model.**` and `tv.bbll.revive.network.response.**`. For JSON persistence outside those packages (e.g. `AccountManager`, `CastPayloadParser`), use `com.google.gson.JsonParser` / `JsonObject` (reflection-free, R8-safe, pure-JVM unit-testable without Android `org.json` stubs).
