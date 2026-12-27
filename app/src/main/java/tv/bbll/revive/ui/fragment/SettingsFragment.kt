@@ -70,6 +70,7 @@ class SettingsFragment : Fragment() {
         aboutContainer = view.findViewById(R.id.container_about)
         recyclerView.layoutManager = LinearLayoutManager(requireContext())
         (recyclerView as? tv.bbll.revive.ui.view.GridFocusRecyclerView)?.apply {
+            setItemViewCacheSize(16)
             enableLinearVerticalNavigation = true
             trapTopEdge = true
         }

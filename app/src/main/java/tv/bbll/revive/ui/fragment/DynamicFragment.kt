@@ -75,6 +75,7 @@ class DynamicFragment : Fragment(), Refreshable {
         val leftLayoutManager = LinearLayoutManager(requireContext())
         leftRecycler.layoutManager = leftLayoutManager
         (leftRecycler as? GridFocusRecyclerView)?.apply {
+            setItemViewCacheSize(16)
             enableLinearVerticalNavigation = true
             trapTopEdge = true
             onRequestLoadMore = { upListLoader.loadNextFollowingPage() }

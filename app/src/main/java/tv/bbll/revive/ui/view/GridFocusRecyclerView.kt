@@ -66,7 +66,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         return super.dispatchKeyEvent(event)
     }
 
-    private fun handleLinearVerticalKeyDown(event: KeyEvent, now: Long = System.currentTimeMillis()): Boolean {
+    private fun handleLinearVerticalKeyDown(event: KeyEvent): Boolean {
         val isDirectionKey = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP,
             KeyEvent.KEYCODE_DPAD_DOWN,
@@ -105,13 +105,9 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                 if (currentPos >= count - 4) {
                     onRequestLoadMore?.invoke()
                 }
-                if (event.repeatCount > 0) {
-                    if (now - lastRepeatNavMs < 85L) return true
-                    lastRepeatNavMs = now
-                }
                 val nextPos = (currentPos + 1).coerceAtMost(count - 1)
                 if (nextPos != currentPos) {
-                    moveFocusToPosition(nextPos)
+                    stepLinearFocusToPosition(nextPos, movingDown = true)
                 } else {
                     onRequestLoadMore?.invoke()
                     val vh = findViewHolderForAdapterPosition(currentPos)
@@ -135,11 +131,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                     }
                     return trapTopEdge
                 }
-                if (event.repeatCount > 0) {
-                    if (now - lastRepeatNavMs < 85L) return true
-                    lastRepeatNavMs = now
-                }
-                moveFocusToPosition(currentPos - 1)
+                stepLinearFocusToPosition(currentPos - 1, movingDown = false)
                 true
             }
 
@@ -312,6 +304,44 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         } else {
             scrollToPosition(targetPos)
         }
+    }
+
+    /**
+     * Smooth 1-row step for vertical linear lists (e.g. UP sidebar, Settings rows):
+     * keeps 1-row lookahead margin so the next ViewHolder is always already attached,
+     * avoiding artificial throttle stutter or center-snap jumps during fast key repeats.
+     */
+    private fun stepLinearFocusToPosition(targetPos: Int, movingDown: Boolean) {
+        val count = adapter?.itemCount ?: 0
+        if (count <= 0) return
+        val safePos = targetPos.coerceIn(0, count - 1)
+        lastAdapterPos = safePos
+        onPositionFocused?.invoke(safePos)
+
+        val vh = findViewHolderForAdapterPosition(safePos)
+        if (vh != null) {
+            val itemView = vh.itemView
+            itemView.requestFocus()
+            val lookahead = itemView.height.coerceIn(0, (height / 4).coerceAtLeast(0))
+            val minTop = paddingTop + if (!movingDown && safePos > 0) lookahead else 0
+            val maxBottom = height - paddingBottom - if (movingDown && safePos < count - 1) lookahead else 0
+            if (itemView.top < minTop) {
+                scrollBy(0, itemView.top - minTop)
+            } else if (itemView.bottom > maxBottom) {
+                scrollBy(0, itemView.bottom - maxBottom)
+            }
+            return
+        }
+
+        val aliveCheck = isHostAlive ?: { isAttachedToWindow }
+        holdFocusOnSelf()
+        scrollToPosition(safePos)
+        focusPositionAfterLayout(
+            targetPos = safePos,
+            attempt = 0,
+            isAlive = aliveCheck,
+            alignBottom = movingDown
+        )
     }
 
     fun moveFocusToPosition(
