@@ -12,7 +12,7 @@ public class MD5Util {
             messageDigest.update(bytes);
             return toHex(messageDigest.digest());
         } catch (Exception e) {
-            e.printStackTrace();
+            tv.bbll.revive.util.AppLog.w("MD5", "MD5 digest failed: " + e.getMessage());
             return "";
         }
     }

@@ -13,7 +13,6 @@
     <id name="button_dm_switch" />
     <id name="button_dynamic" />
     <id name="button_fast_forward" />
-    <id name="button_follow" />
     <id name="button_home" />
     <id name="button_like" />
     <id name="button_live" />
@@ -44,11 +43,9 @@
     <id name="button_setting_device" />
     <id name="button_setting_dm" />
     <id name="button_setting_play" />
-    <id name="button_sign_out" />
     <id name="button_subtitle" />
     <id name="button_triple" />
     <id name="button_up_info" />
-    <id name="button_view_space" />
     <id name="click_view" />
     <id name="container" />
     <id name="container_about" />
@@ -76,7 +73,6 @@
     <id name="icon_coin" />
     <id name="icon_collection" />
     <id name="icon_danmaku" />
-    <id name="icon_follow" />
     <id name="icon_like" />
     <id name="icon_more" />
     <id name="icon_play_count" />
@@ -118,13 +114,8 @@
     <id name="text_debug" />
     <id name="text_desc" />
     <id name="text_duration" />
-    <id name="text_dynamic" />
     <id name="text_filter" />
-    <id name="text_follow" />
-    <id name="text_follower" />
-    <id name="text_following" />
     <id name="text_info" />
-    <id name="text_level" />
     <id name="text_like" />
     <id name="text_name" />
     <id name="text_next" />
@@ -138,7 +129,6 @@
     <id name="text_top_title" />
     <id name="text_view_primary" />
     <id name="text_view_sub" />
-    <id name="text_vip" />
     <id name="title_more" />
     <id name="top_title" />
     <id name="viewFilter" />

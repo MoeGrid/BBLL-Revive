@@ -1,7 +1,5 @@
 package tv.bbll.revive.ui.player
 
-import tv.bbll.revive.util.FormatUtils
-
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -59,6 +57,7 @@ import tv.bbll.revive.ui.dialog.TvDialogs
 import tv.bbll.revive.ui.dialog.UserProfileDialog
 import tv.bbll.revive.ui.dialog.VideoActionDialog
 import tv.bbll.revive.ui.view.exoplayer.MyPlayerView
+import tv.bbll.revive.util.FormatUtils
 import tv.bbll.revive.util.ImageUrlUtils
 import tv.bbll.revive.util.ThemePalette
 import tv.bbll.revive.util.VideoStaffHelper
@@ -470,7 +469,8 @@ class VideoPlayerFragment : Fragment() {
                 networkManager,
                 appState,
                 currentAid,
-                currentBvid
+                currentBvid,
+                appPrefs
             ).show()
         }
         ctrl.buttonUpInfo.setOnClickListener {
@@ -898,7 +898,7 @@ class VideoPlayerFragment : Fragment() {
             return
         }
         val vq = VideoQuality.entries.firstOrNull { it.code == selectedQuality } ?: VideoQuality.Q1080P
-        val fnval = FnvalGenerator.INSTANCE.getFnval(vq)
+        val fnval = FnvalGenerator.getFnval(vq)
         networkManager.getVideoPlayInfo(
             aid,
             bvid,
@@ -932,7 +932,7 @@ class VideoPlayerFragment : Fragment() {
 
     private fun loadPgcPlayUrl(epId: Long, seasonId: Long?, cid: Long?, aid: Long?) {
         val vq = VideoQuality.entries.firstOrNull { it.code == selectedQuality } ?: VideoQuality.Q1080P
-        val fnval = FnvalGenerator.INSTANCE.getFnval(vq)
+        val fnval = FnvalGenerator.getFnval(vq)
         networkManager.getVideoPlayPgcInfo(
             aid,
             currentBvid.takeIf { it.isNotEmpty() },

@@ -26,7 +26,8 @@ class VideoActionDialog(
     private val networkManager: NetworkManager,
     private val appState: AppState,
     private val aid: Long,
-    private val bvid: String
+    private val bvid: String,
+    private val appPrefs: AppPreferences = AppPreferences(context)
 ) : Dialog(context) {
 
     private var liked = false
@@ -85,6 +86,7 @@ class VideoActionDialog(
             val op = if (liked) 2 else 1
             networkManager.like(aidArg, bvidArg, op, object : NetResultCallback<BaseResponse<Int>> {
                 override fun onResponse(response: BaseResponse<Int>?) {
+                    if (!isShowing) return
                     if (response?.code == 0) {
                         liked = (op == 1)
                         refreshTint()
@@ -95,6 +97,7 @@ class VideoActionDialog(
                 }
 
                 override fun onFailure(th: Throwable?) {
+                    if (!isShowing) return
                     Toast.makeText(context, "点赞失败: ${th?.message}", Toast.LENGTH_SHORT).show()
                 }
             })
@@ -105,9 +108,10 @@ class VideoActionDialog(
                 Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            val coinNum = AppPreferences(context).defaultCoinCount
+            val coinNum = appPrefs.defaultCoinCount
             networkManager.giveCoin(aidArg, bvidArg, coinNum, object : NetResultCallback<BaseResponse<GiveCoinResultModel>> {
                 override fun onResponse(response: BaseResponse<GiveCoinResultModel>?) {
+                    if (!isShowing) return
                     if (response?.code == 0) {
                         coined = true
                         refreshTint()
@@ -118,6 +122,7 @@ class VideoActionDialog(
                 }
 
                 override fun onFailure(th: Throwable?) {
+                    if (!isShowing) return
                     Toast.makeText(context, "投币失败: ${th?.message}", Toast.LENGTH_SHORT).show()
                 }
             })
@@ -135,6 +140,7 @@ class VideoActionDialog(
             }
             networkManager.collection(aid, !collected, fid, object : NetResultCallback<BaseResponse<CollectionResultModel>> {
                 override fun onResponse(response: BaseResponse<CollectionResultModel>?) {
+                    if (!isShowing) return
                     if (response?.code == 0) {
                         collected = !collected
                         refreshTint()
@@ -145,6 +151,7 @@ class VideoActionDialog(
                 }
 
                 override fun onFailure(th: Throwable?) {
+                    if (!isShowing) return
                     Toast.makeText(context, "收藏失败: ${th?.message}", Toast.LENGTH_SHORT).show()
                 }
             })
@@ -157,6 +164,7 @@ class VideoActionDialog(
             }
             networkManager.tripleAction(aidArg, bvidArg, object : NetResultCallback<BaseResponse<TripleActionResultModel>> {
                 override fun onResponse(response: BaseResponse<TripleActionResultModel>?) {
+                    if (!isShowing) return
                     if (response?.code == 0) {
                         liked = true
                         coined = true
@@ -170,6 +178,7 @@ class VideoActionDialog(
                 }
 
                 override fun onFailure(th: Throwable?) {
+                    if (!isShowing) return
                     Toast.makeText(context, "三连失败: ${th?.message}", Toast.LENGTH_SHORT).show()
                 }
             })

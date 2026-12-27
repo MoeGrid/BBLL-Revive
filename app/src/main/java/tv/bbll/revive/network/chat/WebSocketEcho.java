@@ -106,7 +106,7 @@ public class WebSocketEcho extends WebSocketListener {
                         byte[] decompressed = zlibDecompress(body);
                         parseFrame(decompressed);
                     } catch (Exception e) {
-                        e.printStackTrace();
+                        tv.bbll.revive.util.AppLog.w("LiveDM", "Zlib decompress failed: " + e.getMessage());
                     }
                 } else if (operation == 8) {
                     // Auth succeeded -> start 30s heartbeat
@@ -194,7 +194,7 @@ public class WebSocketEcho extends WebSocketListener {
 
     @Override
     public void onFailure(WebSocket webSocket, Throwable t, Response response) {
-        t.printStackTrace();
+        tv.bbll.revive.util.AppLog.w("LiveDM", "WebSocket failure: " + t.getMessage());
     }
 
     @Override
@@ -207,7 +207,7 @@ public class WebSocketEcho extends WebSocketListener {
         try {
             parseFrame(bytes.toByteArray());
         } catch (Exception e) {
-            e.printStackTrace();
+            tv.bbll.revive.util.AppLog.w("LiveDM", "Parse frame failed: " + e.getMessage());
         }
     }
 
@@ -229,7 +229,7 @@ public class WebSocketEcho extends WebSocketListener {
             }
             webSocket.send(buildData(auth.toString(), 7));
         } catch (Exception e) {
-            e.printStackTrace();
+            tv.bbll.revive.util.AppLog.w("LiveDM", "WebSocket auth failed: " + e.getMessage());
         }
     }
 

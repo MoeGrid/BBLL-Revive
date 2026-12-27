@@ -51,7 +51,7 @@ public final class WbiGenerator {
                     params.put(entry.getKey(), filtered);
                     query.append(entry.getKey()).append('=').append(filtered).append('&');
                 } catch (UnsupportedEncodingException e) {
-                    e.printStackTrace();
+                    tv.bbll.revive.util.AppLog.w("WBI", "WBI filter decode failed: " + e.getMessage());
                 }
             }
             String wRid = MD5Util.md5(query.toString() + "wts=" + wts + mixinKey);

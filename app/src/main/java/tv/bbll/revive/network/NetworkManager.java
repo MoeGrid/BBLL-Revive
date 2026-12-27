@@ -138,7 +138,7 @@ public final class NetworkManager {
                         baos.write(buf, 0, n);
                     }
                 } catch (IOException e) {
-                    e.printStackTrace();
+                    tv.bbll.revive.util.AppLog.w("Network", "Deflate decode failed: " + e.getMessage());
                 }
                 return response.newBuilder()
                     .body(ResponseBody.create(baos.toByteArray(), contentType))
@@ -600,7 +600,7 @@ public final class NetworkManager {
                     }
                     callback.onResponse(arrayList);
                 } catch (Exception e) {
-                    e.printStackTrace();
+                    tv.bbll.revive.util.AppLog.w("Network", "Danmaku XML parse failed: " + e.getMessage());
                     callback.onFailure(e);
                 }
             }

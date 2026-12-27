@@ -48,7 +48,7 @@ class SettingsFragment : Fragment() {
     private val networkManager: NetworkManager by inject()
     private val appPrefs: AppPreferences by inject()
     private val castManager: CastManager by inject()
-    private val appUpdater by lazy { AppUpdater(networkManager.httpClient) }
+    private val appUpdater: AppUpdater by inject()
 
     data class SettingRow(val title: String, var value: String, val onClick: ((Int) -> Unit)? = null)
 
@@ -544,9 +544,7 @@ class SettingsFragment : Fragment() {
                     SettingRow("重置日志设置", "恢复默认配置") {
                         showOptionDialog("重置日志设置", listOf("确认重置", "取消"), 0) { idx ->
                             if (idx == 0) {
-                                appPrefs.logMinLevel = "E"
-                                appPrefs.logRecordHttp = false
-                                appPrefs.logMaxEntries = 500
+                                appPrefs.resetLogSettings()
                                 AppLog.applyConfig(appPrefs.logMinLevel, appPrefs.logMaxEntries, appPrefs.logRecordHttp)
                                 Toast.makeText(ctx, "已重置为默认日志设置", Toast.LENGTH_SHORT).show()
                                 showSection(4)

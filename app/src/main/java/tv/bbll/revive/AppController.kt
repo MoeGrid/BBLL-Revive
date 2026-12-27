@@ -2,9 +2,11 @@ package tv.bbll.revive
 
 import android.app.Application
 import tv.bbll.revive.cast.CastManager
+import tv.bbll.revive.data.account.AccountManager
 import tv.bbll.revive.data.prefs.AppPreferences
 import tv.bbll.revive.network.BiliExtApi
 import tv.bbll.revive.network.NetworkManager
+import tv.bbll.revive.update.AppUpdater
 import tv.bbll.revive.util.AppLog
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
@@ -24,7 +26,9 @@ class AppController : Application() {
                 module {
                     single { NetworkManager() }
                     single { BiliExtApi(get()) }
-                    single { AppPreferences(get()) }
+                    single { prefs }
+                    single { AccountManager(get()) }
+                    single { AppUpdater(get<NetworkManager>().httpClient) }
                     single { AppState() }
                     single { CastManager(get(), get()) }
                 }

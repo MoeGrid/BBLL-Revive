@@ -1,6 +1,5 @@
 package tv.bbll.revive.cast
 
-import android.util.Log
 import tv.bbll.revive.util.AppLog
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -9,7 +8,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 object CastDebugLog {
-    private const val TAG = "BiliCast"
     private const val MAX_ENTRIES = 250
 
     data class Entry(

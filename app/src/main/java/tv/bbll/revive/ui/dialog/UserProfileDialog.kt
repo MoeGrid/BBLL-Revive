@@ -1,7 +1,5 @@
 package tv.bbll.revive.ui.dialog
 
-import tv.bbll.revive.util.FormatUtils
-
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
@@ -51,6 +49,7 @@ import tv.bbll.revive.ui.adapter.MediaCardMapper
 import tv.bbll.revive.ui.adapter.VideoGridAdapter
 import tv.bbll.revive.ui.dialog.profile.ProfileCollectionAdapter
 import tv.bbll.revive.ui.dialog.profile.ProfileDynamicAdapter
+import tv.bbll.revive.util.FormatUtils
 import tv.bbll.revive.util.ImageUrlUtils
 import tv.bbll.revive.util.ThemePalette
 import tv.bbll.revive.util.VideoDateFilter

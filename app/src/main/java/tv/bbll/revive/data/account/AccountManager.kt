@@ -4,6 +4,10 @@ import android.content.Context
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import tv.bbll.revive.network.GsonExt.optInt
+import tv.bbll.revive.network.GsonExt.optLong
+import tv.bbll.revive.network.GsonExt.optObj
+import tv.bbll.revive.network.GsonExt.optStr
 
 /**
  * Multi-account store backed by SharedPreferences ("BBLL_ACCOUNTS").
@@ -65,10 +69,10 @@ class AccountManager(context: Context) {
                 for (elem in arr) {
                     if (!elem.isJsonObject) continue
                     val obj = elem.asJsonObject
-                    val mid = obj.get("mid")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
+                    val mid = obj.optLong("mid", 0L)
                     if (mid <= 0L) continue
                     val cookieMap = LinkedHashMap<String, String>()
-                    val cookiesObj = obj.get("cookies")?.takeIf { it.isJsonObject }?.asJsonObject
+                    val cookiesObj = obj.optObj("cookies")
                     if (cookiesObj != null) {
                         for ((k, v) in cookiesObj.entrySet()) {
                             cookieMap[k] = if (v.isJsonNull) "" else v.asString
@@ -77,10 +81,10 @@ class AccountManager(context: Context) {
                     result.add(
                         SavedAccount(
                             mid = mid,
-                            nickname = obj.optString("nickname"),
-                            avatar = obj.optString("avatar"),
-                            level = obj.get("level")?.takeIf { !it.isJsonNull }?.asInt ?: 0,
-                            vipLabel = obj.optString("vipLabel"),
+                            nickname = obj.optStr("nickname"),
+                            avatar = obj.optStr("avatar"),
+                            level = obj.optInt("level", 0),
+                            vipLabel = obj.optStr("vipLabel"),
                             cookies = cookieMap
                         )
                     )
@@ -106,8 +110,5 @@ class AccountManager(context: Context) {
             }
             return arr.toString()
         }
-
-        private fun JsonObject.optString(key: String): String =
-            get(key)?.takeIf { !it.isJsonNull }?.asString.orEmpty()
     }
 }

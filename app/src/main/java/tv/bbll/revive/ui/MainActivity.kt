@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -53,7 +54,8 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
     private val appState: AppState by inject()
     private val appPrefs: AppPreferences by inject()
     private val castManager: CastManager by inject()
-    private val accountManager by lazy { AccountManager(this) }
+    private val accountManager: AccountManager by inject()
+    private val appUpdater: AppUpdater by inject()
 
     private lateinit var tabBarView: TabBarView
     private lateinit var divideView: View
@@ -119,7 +121,7 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
             lifecycleScope.launch {
                 kotlinx.coroutines.delay(1500L)
                 if (!isFinishing && !isDestroyed) {
-                    AppUpdater(networkManager.httpClient).checkForUpdate(
+                    appUpdater.checkForUpdate(
                         context = this@MainActivity,
                         scope = lifecycleScope,
                         isHostAlive = { !isFinishing && !isDestroyed },
@@ -128,6 +130,12 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
                 }
             }
         }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleBackNavigation()
+            }
+        })
     }
 
     override fun onDestroy() {
@@ -499,11 +507,13 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
                 } else if (response?.code == -101) {
                     appState.clearUser()
                 }
+                if (isFinishing || isDestroyed) return
                 tabBarView.updateAvatar(appState.avatar)
                 onDone?.invoke()
             }
 
             override fun onFailure(th: Throwable?) {
+                if (isFinishing || isDestroyed) return
                 tabBarView.updateAvatar(appState.avatar)
                 onDone?.invoke()
             }
@@ -511,10 +521,15 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
     }
 
     private fun showMainFragment(fragment: Fragment) {
-        supportFragmentManager.beginTransaction()
+        if (isFinishing || isDestroyed) return
+        val tx = supportFragmentManager.beginTransaction()
             .setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out)
             .replace(R.id.container, fragment)
-            .commit()
+        if (supportFragmentManager.isStateSaved) {
+            tx.commitAllowingStateLoss()
+        } else {
+            tx.commit()
+        }
     }
 
     fun openUserInfoOrSignIn() {
@@ -767,8 +782,7 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
         return super.dispatchKeyEvent(event)
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    private fun handleBackNavigation() {
         if (supportFragmentManager.backStackEntryCount > 0) {
             supportFragmentManager.popBackStack()
             return
@@ -782,7 +796,7 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
         }
         val now = System.currentTimeMillis()
         if (now - lastBackPressMs < 2000L) {
-            super.onBackPressed()
+            finish()
         } else {
             lastBackPressMs = now
             Toast.makeText(this, "再按一次返回键退出", Toast.LENGTH_SHORT).show()

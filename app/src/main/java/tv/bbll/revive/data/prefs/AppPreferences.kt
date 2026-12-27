@@ -186,16 +186,22 @@ class AppPreferences(private val context: Context) {
         set(value) = PrefUtil.putString(context, KEY_CAST_UUID, value)
 
     var logMinLevel: String
-        get() = PrefUtil.getString(context, KEY_LOG_MIN_LEVEL, "E")
+        get() = PrefUtil.getString(context, KEY_LOG_MIN_LEVEL, DEFAULT_LOG_MIN_LEVEL)
         set(value) = PrefUtil.putString(context, KEY_LOG_MIN_LEVEL, value)
 
     var logRecordHttp: Boolean
-        get() = PrefUtil.getBoolean(context, KEY_LOG_RECORD_HTTP, false)
+        get() = PrefUtil.getBoolean(context, KEY_LOG_RECORD_HTTP, DEFAULT_LOG_RECORD_HTTP)
         set(value) = PrefUtil.putBoolean(context, KEY_LOG_RECORD_HTTP, value)
 
     var logMaxEntries: Int
-        get() = PrefUtil.getInt(context, KEY_LOG_MAX_ENTRIES, 500)
+        get() = PrefUtil.getInt(context, KEY_LOG_MAX_ENTRIES, DEFAULT_LOG_MAX_ENTRIES)
         set(value) = PrefUtil.putInt(context, KEY_LOG_MAX_ENTRIES, value)
+
+    fun resetLogSettings() {
+        logMinLevel = DEFAULT_LOG_MIN_LEVEL
+        logRecordHttp = DEFAULT_LOG_RECORD_HTTP
+        logMaxEntries = DEFAULT_LOG_MAX_ENTRIES
+    }
 
     fun enforceCacheLimit(cacheDir: File?) {
         val limitBytes = parseCacheLimitBytes(cacheLimit)
@@ -270,6 +276,9 @@ class AppPreferences(private val context: Context) {
         const val KEY_LOG_MIN_LEVEL = "appLogMinLevel"
         const val KEY_LOG_RECORD_HTTP = "appLogRecordHttp"
         const val KEY_LOG_MAX_ENTRIES = "appLogMaxEntries"
+        const val DEFAULT_LOG_MIN_LEVEL = "E"
+        const val DEFAULT_LOG_RECORD_HTTP = false
+        const val DEFAULT_LOG_MAX_ENTRIES = 500
 
         fun parseCacheLimitBytes(label: String): Long = when (label.trim().uppercase()) {
             "10M" -> 10L * 1024L * 1024L
