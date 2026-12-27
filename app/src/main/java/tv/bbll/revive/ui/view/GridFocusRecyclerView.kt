@@ -3,6 +3,7 @@ package tv.bbll.revive.ui.view
 import android.content.Context
 import android.util.AttributeSet
 import android.view.KeyEvent
+import android.view.SoundEffectConstants
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.GridLayoutManager
@@ -107,6 +108,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                 }
                 val nextPos = (currentPos + 1).coerceAtMost(count - 1)
                 if (nextPos != currentPos) {
+                    playSoundEffect(SoundEffectConstants.NAVIGATION_DOWN)
                     stepLinearFocusToPosition(nextPos, movingDown = true)
                 } else {
                     onRequestLoadMore?.invoke()
@@ -131,13 +133,16 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                     }
                     return trapTopEdge
                 }
+                playSoundEffect(SoundEffectConstants.NAVIGATION_UP)
                 stepLinearFocusToPosition(currentPos - 1, movingDown = false)
                 true
             }
 
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 val rightTarget = onRightEdgeFocusSearch?.invoke(currentPos)
-                rightTarget?.requestFocus()
+                if (rightTarget != null && rightTarget.requestFocus()) {
+                    playSoundEffect(SoundEffectConstants.NAVIGATION_RIGHT)
+                }
                 true
             }
 
@@ -199,6 +204,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                     else -> currentPos
                 }
                 if (nextPos != currentPos) {
+                    playSoundEffect(SoundEffectConstants.NAVIGATION_DOWN)
                     moveFocusToPosition(nextPos)
                 } else {
                     onRequestLoadMore?.invoke()
@@ -227,22 +233,27 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                     if (now - lastRepeatNavMs < 85L) return true
                     lastRepeatNavMs = now
                 }
+                playSoundEffect(SoundEffectConstants.NAVIGATION_UP)
                 moveFocusToPosition(currentPos - span)
                 true
             }
 
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (currentPos % span < span - 1 && currentPos + 1 < count) {
+                    playSoundEffect(SoundEffectConstants.NAVIGATION_RIGHT)
                     moveFocusToPosition(currentPos + 1)
                 } else {
                     val rightTarget = onRightEdgeFocusSearch?.invoke(currentPos)
-                    rightTarget?.requestFocus()
+                    if (rightTarget != null && rightTarget.requestFocus()) {
+                        playSoundEffect(SoundEffectConstants.NAVIGATION_RIGHT)
+                    }
                 }
                 true
             }
 
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (currentPos % span > 0) {
+                    playSoundEffect(SoundEffectConstants.NAVIGATION_LEFT)
                     moveFocusToPosition(currentPos - 1)
                     true
                 } else {
