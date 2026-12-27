@@ -4,7 +4,12 @@ import java.util.Calendar
 import java.util.TimeZone
 
 /**
- * Pure-JVM helpers for filtering UP主 videos by Year and optional Month (Asia/Shanghai timezone).
+ * Pure-JVM helpers for filtering UP主 videos by a Start / End date range (Asia/Shanghai timezone).
+ *
+ * - Start bound: `null` means unbounded (from earliest); `(year, null)` means `year-01-01 00:00:00`;
+ *   `(year, month)` means `year-month-01 00:00:00`.
+ * - End bound: `null` means "现在" (unbounded upper end); `(year, null)` means `year-12-31 23:59:59`;
+ *   `(year, month)` means the last second of `(year, month)`.
  */
 object VideoDateFilter {
 
@@ -12,14 +17,19 @@ object VideoDateFilter {
 
     data class YearMonth(val year: Int, val month: Int) // month: 1..12
 
+    data class DateBound(
+        val year: Int,
+        val month: Int? = null // null -> Jan 1 (for start) or Dec 31 (for end)
+    )
+
     data class YearOption(
-        val year: Int?, // null means "全部时间"
+        val year: Int?, // null means unbounded ("不限" / "现在")
         val loadedCount: Int,
         val label: String
     )
 
     data class MonthOption(
-        val month: Int?, // null means "全年"
+        val month: Int?, // null means whole year / Jan 1 or Dec 31
         val loadedCount: Int,
         val label: String
     )
@@ -43,40 +53,87 @@ object VideoDateFilter {
         )
     }
 
-    fun matches(pubSec: Long, filterYear: Int?, filterMonth: Int?): Boolean {
-        if (filterYear == null) return true
-        val ym = extractYearMonth(pubSec) ?: return false
-        if (ym.year != filterYear) return false
-        return filterMonth == null || ym.month == filterMonth
+    /** Inclusive lower bound in Unix seconds (Asia/Shanghai), or null if unbounded. */
+    fun startSecOf(bound: DateBound?): Long? {
+        if (bound == null) return null
+        val m = (bound.month ?: 1).coerceIn(1, 12)
+        val cal = Calendar.getInstance(cnTimeZone)
+        cal.clear()
+        cal.set(bound.year, m - 1, 1, 0, 0, 0)
+        return cal.timeInMillis / 1000L
+    }
+
+    /** Inclusive upper bound in Unix seconds (Asia/Shanghai), or null if "现在". */
+    fun endSecOf(bound: DateBound?): Long? {
+        if (bound == null) return null
+        val m = (bound.month ?: 12).coerceIn(1, 12)
+        val cal = Calendar.getInstance(cnTimeZone)
+        cal.clear()
+        cal.set(bound.year, m - 1, 1, 0, 0, 0)
+        val lastDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        cal.set(bound.year, m - 1, lastDay, 23, 59, 59)
+        return cal.timeInMillis / 1000L
+    }
+
+    fun normalizeBounds(start: DateBound?, end: DateBound?): Pair<DateBound?, DateBound?> {
+        if (start == null || end == null) return start to end
+        val sSec = startSecOf(start) ?: return start to end
+        val eSec = endSecOf(end) ?: return start to end
+        return if (sSec > eSec) end to start else start to end
+    }
+
+    fun matchesRange(pubSec: Long, start: DateBound?, end: DateBound?): Boolean {
+        if (start == null && end == null) return true
+        if (pubSec <= 0L) return false
+        val minSec = startSecOf(start)
+        if (minSec != null && pubSec < minSec) return false
+        val maxSec = endSecOf(end)
+        if (maxSec != null && pubSec > maxSec) return false
+        return true
     }
 
     /**
-     * Returns true when [oldestLoadedPubSec] is already strictly earlier than the target
-     * (filterYear, filterMonth), meaning newer-to-older pagination has passed all possible matches.
+     * Returns true when [oldestLoadedPubSec] is already strictly earlier than [start],
+     * meaning newer-to-older pagination has passed all possible matches.
      */
-    fun hasPassedFilter(oldestLoadedPubSec: Long, filterYear: Int, filterMonth: Int?): Boolean {
-        if (oldestLoadedPubSec <= 0L) return false
-        val ym = extractYearMonth(oldestLoadedPubSec) ?: return false
-        if (ym.year < filterYear) return true
-        if (ym.year > filterYear) return false
-        return filterMonth != null && ym.month < filterMonth
+    fun hasPassedRange(oldestLoadedPubSec: Long, start: DateBound?): Boolean {
+        if (start == null || oldestLoadedPubSec <= 0L) return false
+        val minSec = startSecOf(start) ?: return false
+        return oldestLoadedPubSec < minSec
     }
 
-    fun filterLabel(filterYear: Int?, filterMonth: Int?): String = when {
-        filterYear == null -> "全部时间 ▾"
-        filterMonth == null -> "${filterYear}年 ▾"
-        else -> "${filterYear}年${filterMonth}月 ▾"
+    fun formatStartBound(bound: DateBound?): String = when {
+        bound == null -> "不限"
+        bound.month == null -> "${bound.year}年1月1日"
+        else -> "${bound.year}年${bound.month}月1日"
     }
 
-    fun emptyMessage(filterYear: Int?, filterMonth: Int?): String = when {
-        filterYear == null -> "暂无投稿视频"
-        filterMonth == null -> "${filterYear}年 暂无投稿视频"
-        else -> "${filterYear}年${filterMonth}月 暂无投稿视频"
+    fun formatEndBound(bound: DateBound?): String = when {
+        bound == null -> "现在"
+        bound.month == null -> "${bound.year}年12月31日"
+        else -> "${bound.year}年${bound.month}月底"
+    }
+
+    private fun compactBound(bound: DateBound): String =
+        if (bound.month == null) "${bound.year}" else "${bound.year}.${bound.month}"
+
+    fun rangeButtonLabel(start: DateBound?, end: DateBound?): String = when {
+        start == null && end == null -> "全部时间 ▾"
+        start != null && end == null -> "${compactBound(start)} - 现在 ▾"
+        start == null && end != null -> "最早 - ${compactBound(end)} ▾"
+        start == end -> "${compactBound(start!!)} ▾"
+        else -> "${compactBound(start!!)} - ${compactBound(end!!)} ▾"
+    }
+
+    fun emptyMessage(start: DateBound?, end: DateBound?): String = when {
+        start == null && end == null -> "暂无投稿视频"
+        else -> "${rangeButtonLabel(start, end).removeSuffix(" ▾")} 暂无投稿视频"
     }
 
     fun buildYearOptions(
         loadedTimestamps: List<Long>,
         hasMore: Boolean,
+        isEndBound: Boolean,
         currentYear: Int = currentYearMonth().year
     ): List<YearOption> {
         val countsByYear = LinkedHashMap<Int, Int>()
@@ -96,13 +153,14 @@ object VideoDateFilter {
             }
         }
         val floorYear = if (hasMore) {
-            minOf(minYear, currentYear - 8).coerceAtLeast(2009)
+            minOf(minYear, currentYear - 10).coerceAtLeast(2009)
         } else {
             minYear
         }
         val topYear = maxOf(maxYear, currentYear)
 
-        val options = mutableListOf(YearOption(year = null, loadedCount = loadedTimestamps.size, label = "全部时间"))
+        val defaultLabel = if (isEndBound) "现在（不限结束时间）" else "不限（从最早开始）"
+        val options = mutableListOf(YearOption(year = null, loadedCount = loadedTimestamps.size, label = defaultLabel))
         for (y in topYear downTo floorYear) {
             val cnt = countsByYear[y] ?: 0
             if (!hasMore && cnt == 0) continue
@@ -116,21 +174,24 @@ object VideoDateFilter {
         year: Int,
         loadedTimestamps: List<Long>,
         hasMore: Boolean,
+        isEndBound: Boolean,
         nowYm: YearMonth = currentYearMonth()
     ): List<MonthOption> {
         val countsByMonth = HashMap<Int, Int>()
-        var yearTotal = 0
         for (ts in loadedTimestamps) {
             val ym = extractYearMonth(ts) ?: continue
             if (ym.year == year) {
                 countsByMonth[ym.month] = (countsByMonth[ym.month] ?: 0) + 1
-                yearTotal++
             }
         }
         val maxMonth = if (year >= nowYm.year) nowYm.month.coerceIn(1, 12) else 12
-        val allLabel = if (yearTotal > 0) "${year}年 全部月份  (已加载 $yearTotal)" else "${year}年 全部月份"
-        val options = mutableListOf(MonthOption(month = null, loadedCount = yearTotal, label = allLabel))
-        for (m in maxMonth downTo 1) {
+        val defaultLabel = if (isEndBound) {
+            "不选月份（截至 ${year}年12月31日）"
+        } else {
+            "不选月份（按 ${year}年1月1日 算）"
+        }
+        val options = mutableListOf(MonthOption(month = null, loadedCount = 0, label = defaultLabel))
+        for (m in 1..maxMonth) {
             val cnt = countsByMonth[m] ?: 0
             if (!hasMore && cnt == 0) continue
             val label = if (cnt > 0) "${m}月  (已加载 $cnt)" else "${m}月"

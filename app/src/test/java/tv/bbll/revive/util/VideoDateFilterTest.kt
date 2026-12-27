@@ -17,50 +17,51 @@ class VideoDateFilterTest {
     }
 
     @Test
-    fun matchesAndHasPassedFilter_respectsYearAndMonthBoundaries() {
+    fun matchesRangeAndHasPassedRange_respectsStartAndEndBounds() {
         val dec2025 = cnEpochSec(2025, 12, 10)
         val may2025 = cnEpochSec(2025, 5, 29)
-        val nov2024 = cnEpochSec(2024, 11, 21)
+        val jan2025 = cnEpochSec(2025, 1, 1)
+        val dec2024 = cnEpochSec(2024, 12, 31)
 
-        assertTrue(VideoDateFilter.matches(may2025, null, null))
-        assertTrue(VideoDateFilter.matches(may2025, 2025, null))
-        assertTrue(VideoDateFilter.matches(may2025, 2025, 5))
-        assertFalse(VideoDateFilter.matches(may2025, 2025, 6))
-        assertFalse(VideoDateFilter.matches(nov2024, 2025, null))
+        // Start = 2025 (no month -> Jan 1, 2025), End = null ("现在")
+        val start2025 = VideoDateFilter.DateBound(2025, null)
+        assertTrue(VideoDateFilter.matchesRange(dec2025, start2025, null))
+        assertTrue(VideoDateFilter.matchesRange(jan2025, start2025, null))
+        assertFalse(VideoDateFilter.matchesRange(dec2024, start2025, null))
+        assertFalse(VideoDateFilter.hasPassedRange(jan2025, start2025))
+        assertTrue(VideoDateFilter.hasPassedRange(dec2024, start2025))
 
-        // Pagination goes newest -> oldest:
-        assertFalse(VideoDateFilter.hasPassedFilter(dec2025, 2025, 5))
-        assertFalse(VideoDateFilter.hasPassedFilter(may2025, 2025, 5))
-        assertTrue(VideoDateFilter.hasPassedFilter(nov2024, 2025, 5))
-        assertTrue(VideoDateFilter.hasPassedFilter(nov2024, 2025, null))
-        assertFalse(VideoDateFilter.hasPassedFilter(nov2024, 2024, null))
-        assertFalse(VideoDateFilter.hasPassedFilter(nov2024, 2024, 11))
-        assertTrue(VideoDateFilter.hasPassedFilter(nov2024, 2024, 12))
+        // Start = 2025-05, End = 2025-11
+        val startMay = VideoDateFilter.DateBound(2025, 5)
+        val endNov = VideoDateFilter.DateBound(2025, 11)
+        assertFalse(VideoDateFilter.matchesRange(dec2025, startMay, endNov))
+        assertTrue(VideoDateFilter.matchesRange(may2025, startMay, endNov))
+        assertFalse(VideoDateFilter.matchesRange(jan2025, startMay, endNov))
+
+        // Inverted bounds normalize automatically
+        val (normS, normE) = VideoDateFilter.normalizeBounds(endNov, startMay)
+        assertEquals(startMay, normS)
+        assertEquals(endNov, normE)
     }
 
     @Test
-    fun buildYearAndMonthOptions_formatsCountsAndLabels() {
-        val loaded = listOf(
-            cnEpochSec(2026, 3, 1),
-            cnEpochSec(2025, 5, 29),
-            cnEpochSec(2025, 5, 10)
+    fun labelsAndOptions_formatCorrectly() {
+        assertEquals("全部时间 ▾", VideoDateFilter.rangeButtonLabel(null, null))
+        assertEquals("2025 - 现在 ▾", VideoDateFilter.rangeButtonLabel(VideoDateFilter.DateBound(2025, null), null))
+        assertEquals("2025.5 - 现在 ▾", VideoDateFilter.rangeButtonLabel(VideoDateFilter.DateBound(2025, 5), null))
+        assertEquals(
+            "2024.3 - 2025.6 ▾",
+            VideoDateFilter.rangeButtonLabel(VideoDateFilter.DateBound(2024, 3), VideoDateFilter.DateBound(2025, 6))
         )
-        val yearsNoMore = VideoDateFilter.buildYearOptions(loaded, hasMore = false, currentYear = 2026)
-        assertEquals(listOf(null, 2026, 2025), yearsNoMore.map { it.year })
-        assertEquals("全部时间", yearsNoMore[0].label)
-        assertEquals("2025年  (已加载 2)", yearsNoMore[2].label)
+        assertEquals("2025年1月1日", VideoDateFilter.formatStartBound(VideoDateFilter.DateBound(2025, null)))
+        assertEquals("现在", VideoDateFilter.formatEndBound(null))
 
-        val monthsNoMore = VideoDateFilter.buildMonthOptions(
-            year = 2025,
-            loadedTimestamps = loaded,
-            hasMore = false,
-            nowYm = VideoDateFilter.YearMonth(2026, 12)
-        )
-        assertEquals(listOf(null, 5), monthsNoMore.map { it.month })
-        assertEquals("5月  (已加载 2)", monthsNoMore[1].label)
+        val loaded = listOf(cnEpochSec(2026, 3, 1), cnEpochSec(2025, 5, 29))
+        val startYears = VideoDateFilter.buildYearOptions(loaded, hasMore = false, isEndBound = false, currentYear = 2026)
+        assertEquals(listOf(null, 2026, 2025), startYears.map { it.year })
+        assertTrue(startYears[0].label.contains("不限"))
 
-        assertEquals("全部时间 ▾", VideoDateFilter.filterLabel(null, null))
-        assertEquals("2025年 ▾", VideoDateFilter.filterLabel(2025, null))
-        assertEquals("2025年5月 ▾", VideoDateFilter.filterLabel(2025, 5))
+        val endYears = VideoDateFilter.buildYearOptions(loaded, hasMore = false, isEndBound = true, currentYear = 2026)
+        assertTrue(endYears[0].label.contains("现在"))
     }
 }

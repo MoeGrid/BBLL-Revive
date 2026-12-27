@@ -98,8 +98,8 @@ class UserProfileDialog(
 
     // Videos tab state
     private val allLoadedVideos = mutableListOf<MediaCardItem>()
-    private var filterYear: Int? = null
-    private var filterMonth: Int? = null
+    private var filterStart: VideoDateFilter.DateBound? = null
+    private var filterEnd: VideoDateFilter.DateBound? = null
     private var filterFetchRemainingPages = 0
     private var videosPage = 1
     private var videosHasMore = true
@@ -619,10 +619,10 @@ class UserProfileDialog(
 
     private fun maybeLoadMoreVideos() {
         if (videosLoading || !videosHasMore) return
-        val fy = filterYear
-        if (fy != null) {
+        val fs = filterStart
+        if (fs != null) {
             val oldestSec = allLoadedVideos.lastOrNull { it.pubTimestampSec > 0L }?.pubTimestampSec ?: 0L
-            if (VideoDateFilter.hasPassedFilter(oldestSec, fy, filterMonth)) return
+            if (VideoDateFilter.hasPassedRange(oldestSec, fs)) return
         }
         val grid = videosRecycler.layoutManager as? GridLayoutManager ?: return
         val last = grid.findLastVisibleItemPosition()
@@ -939,7 +939,7 @@ class UserProfileDialog(
 
         btnTimeFilter = TextView(context).apply {
             id = View.generateViewId()
-            text = VideoDateFilter.filterLabel(filterYear, filterMonth)
+            text = VideoDateFilter.rangeButtonLabel(filterStart, filterEnd)
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -1001,8 +1001,8 @@ class UserProfileDialog(
             btnTimeFilter.visibility = if (showFilter) View.VISIBLE else View.GONE
             tabCollections.nextFocusRightId = if (showFilter) btnTimeFilter.id else tabCollections.id
             if (showFilter) {
-                btnTimeFilter.text = VideoDateFilter.filterLabel(filterYear, filterMonth)
-                style(btnTimeFilter, filterYear != null)
+                btnTimeFilter.text = VideoDateFilter.rangeButtonLabel(filterStart, filterEnd)
+                style(btnTimeFilter, filterStart != null || filterEnd != null)
             }
             if (::btnJumpHeader.isInitialized) {
                 val fallbackTopId = btnFollowToggle?.id?.takeIf { it != View.NO_ID }
@@ -1014,47 +1014,88 @@ class UserProfileDialog(
     }
 
     private fun openVideoDateFilterDialog(dp: Float, focusColor: Int, activeColor: Int) {
-        val timestamps = allLoadedVideos.map { it.pubTimestampSec }
-        val yearOptions = VideoDateFilter.buildYearOptions(timestamps, videosHasMore)
-        val curYearIdx = yearOptions.indexOfFirst { it.year == filterYear }.coerceAtLeast(0)
+        val hasFilter = filterStart != null || filterEnd != null
+        val menuOptions = mutableListOf(
+            "起始时间：${VideoDateFilter.formatStartBound(filterStart)}",
+            "结束时间：${VideoDateFilter.formatEndBound(filterEnd)}"
+        )
+        if (hasFilter) {
+            menuOptions.add("重置为全部时间")
+        }
         TvDialogs.showOptionList(
             context = context,
-            title = "按年份筛选投稿",
+            title = "按起止时间筛选投稿",
+            options = menuOptions,
+            currentIndex = 0
+        ) { idx ->
+            when (idx) {
+                0 -> openDateBoundPicker(isEndBound = false, dp = dp, focusColor = focusColor, activeColor = activeColor)
+                1 -> openDateBoundPicker(isEndBound = true, dp = dp, focusColor = focusColor, activeColor = activeColor)
+                2 -> applyVideoDateRange(null, null, dp, focusColor, activeColor)
+            }
+        }
+    }
+
+    private fun openDateBoundPicker(
+        isEndBound: Boolean,
+        dp: Float,
+        focusColor: Int,
+        activeColor: Int
+    ) {
+        val timestamps = allLoadedVideos.map { it.pubTimestampSec }
+        val currentBound = if (isEndBound) filterEnd else filterStart
+        val yearOptions = VideoDateFilter.buildYearOptions(timestamps, videosHasMore, isEndBound = isEndBound)
+        val curYearIdx = yearOptions.indexOfFirst { it.year == currentBound?.year }.coerceAtLeast(0)
+        val titlePrefix = if (isEndBound) "结束时间" else "起始时间"
+        TvDialogs.showOptionList(
+            context = context,
+            title = "$titlePrefix · 选择年份",
             options = yearOptions.map { it.label },
             currentIndex = curYearIdx
         ) { yIdx ->
             val chosenYear = yearOptions.getOrNull(yIdx)?.year
             if (chosenYear == null) {
-                applyVideoDateFilter(null, null, dp, focusColor, activeColor)
+                val nextStart = if (isEndBound) filterStart else null
+                val nextEnd = if (isEndBound) null else filterEnd
+                applyVideoDateRange(nextStart, nextEnd, dp, focusColor, activeColor)
                 return@showOptionList
             }
-            val monthOptions = VideoDateFilter.buildMonthOptions(chosenYear, timestamps, videosHasMore)
-            val curMonthIdx = if (filterYear == chosenYear) {
-                monthOptions.indexOfFirst { it.month == filterMonth }.coerceAtLeast(0)
+            val monthOptions = VideoDateFilter.buildMonthOptions(
+                year = chosenYear,
+                loadedTimestamps = timestamps,
+                hasMore = videosHasMore,
+                isEndBound = isEndBound
+            )
+            val curMonthIdx = if (currentBound?.year == chosenYear) {
+                monthOptions.indexOfFirst { it.month == currentBound.month }.coerceAtLeast(0)
             } else {
                 0
             }
             TvDialogs.showOptionList(
                 context = context,
-                title = "${chosenYear}年 · 选择月份",
+                title = "$titlePrefix · ${chosenYear}年（可选月份）",
                 options = monthOptions.map { it.label },
                 currentIndex = curMonthIdx
             ) { mIdx ->
                 val chosenMonth = monthOptions.getOrNull(mIdx)?.month
-                applyVideoDateFilter(chosenYear, chosenMonth, dp, focusColor, activeColor)
+                val newBound = VideoDateFilter.DateBound(chosenYear, chosenMonth)
+                val nextStart = if (isEndBound) filterStart else newBound
+                val nextEnd = if (isEndBound) newBound else filterEnd
+                applyVideoDateRange(nextStart, nextEnd, dp, focusColor, activeColor)
             }
         }
     }
 
-    private fun applyVideoDateFilter(
-        year: Int?,
-        month: Int?,
+    private fun applyVideoDateRange(
+        rawStart: VideoDateFilter.DateBound?,
+        rawEnd: VideoDateFilter.DateBound?,
         dp: Float,
         focusColor: Int,
         activeColor: Int
     ) {
-        filterYear = year
-        filterMonth = month
+        val (normStart, normEnd) = VideoDateFilter.normalizeBounds(rawStart, rawEnd)
+        filterStart = normStart
+        filterEnd = normEnd
         pendingAutoLocate = false
         userNavigatedVideos = true
         autoLocateGeneration++
@@ -1063,7 +1104,7 @@ class UserProfileDialog(
         updateTabStyles(dp, focusColor, activeColor)
 
         val filtered = allLoadedVideos.filter {
-            VideoDateFilter.matches(it.pubTimestampSec, filterYear, filterMonth)
+            VideoDateFilter.matchesRange(it.pubTimestampSec, filterStart, filterEnd)
         }
         videosAdapter.submitList(filtered, append = false)
         videosRecycler.scrollToPosition(0)
@@ -1071,9 +1112,9 @@ class UserProfileDialog(
         progressBar.visibility = View.GONE
         updateAdaptiveSize()
 
-        if (year != null) {
+        if (filterStart != null || filterEnd != null) {
             val oldestSec = allLoadedVideos.lastOrNull { it.pubTimestampSec > 0L }?.pubTimestampSec ?: 0L
-            val passed = VideoDateFilter.hasPassedFilter(oldestSec, year, month)
+            val passed = VideoDateFilter.hasPassedRange(oldestSec, filterStart)
             if (videosHasMore && !passed) {
                 filterFetchRemainingPages = MAX_FILTER_AUTO_FETCH_PAGES
                 if (filtered.isEmpty()) {
@@ -1086,7 +1127,7 @@ class UserProfileDialog(
             } else {
                 filterFetchRemainingPages = 0
                 if (filtered.isEmpty()) {
-                    showEmpty(VideoDateFilter.emptyMessage(filterYear, filterMonth))
+                    showEmpty(VideoDateFilter.emptyMessage(filterStart, filterEnd))
                 }
             }
         } else {
@@ -1786,9 +1827,9 @@ class UserProfileDialog(
         }
         allLoadedVideos.addAll(cards)
 
-        val fy = filterYear
-        if (fy != null) {
-            val matching = cards.filter { VideoDateFilter.matches(it.pubTimestampSec, fy, filterMonth) }
+        val hasRangeFilter = filterStart != null || filterEnd != null
+        if (hasRangeFilter) {
+            val matching = cards.filter { VideoDateFilter.matchesRange(it.pubTimestampSec, filterStart, filterEnd) }
             if (!append) {
                 videosAdapter.submitList(matching, append = false)
             } else if (matching.isNotEmpty()) {
@@ -1798,7 +1839,7 @@ class UserProfileDialog(
             if (activeTab != Tab.VIDEOS) return
 
             val oldestSec = allLoadedVideos.lastOrNull { it.pubTimestampSec > 0L }?.pubTimestampSec ?: 0L
-            val passed = VideoDateFilter.hasPassedFilter(oldestSec, fy, filterMonth)
+            val passed = VideoDateFilter.hasPassedRange(oldestSec, filterStart)
             if (!passed && videosHasMore && filterFetchRemainingPages > 0) {
                 filterFetchRemainingPages--
                 if (videosAdapter.itemCount == 0) {
@@ -1807,9 +1848,11 @@ class UserProfileDialog(
                 } else {
                     progressBar.visibility = View.GONE
                 }
+                val startSnap = filterStart
+                val endSnap = filterEnd
                 scope.launch {
                     delay(100L)
-                    if (isShowing && filterYear == fy && !videosLoading && videosHasMore) {
+                    if (isShowing && filterStart == startSnap && filterEnd == endSnap && !videosLoading && videosHasMore) {
                         videosPage++
                         loadVideos(append = true)
                     }
@@ -1818,34 +1861,31 @@ class UserProfileDialog(
                 progressBar.visibility = View.GONE
                 if (videosAdapter.itemCount == 0) {
                     if (!passed && videosHasMore) {
-                        val label = VideoDateFilter.filterLabel(fy, filterMonth).removeSuffix(" ▾")
+                        val label = VideoDateFilter.rangeButtonLabel(filterStart, filterEnd).removeSuffix(" ▾")
                         showEmpty("已翻找 ${allLoadedVideos.size} 个视频，暂未到达 $label，请再次点击筛选继续加载")
                     } else {
-                        showEmpty(VideoDateFilter.emptyMessage(fy, filterMonth))
+                        showEmpty(VideoDateFilter.emptyMessage(filterStart, filterEnd))
                     }
                 }
             }
             return
         }
 
-        videosAdapter.submitList(cards, append)
-        updateAdaptiveSize()
-        if (!append && videosAdapter.itemCount == 0 && activeTab == Tab.VIDEOS) {
-            showEmpty("暂无投稿视频")
-            return
-        }
-        if (activeTab != Tab.VIDEOS) return
-
-        if (pendingAutoLocate && !userNavigatedVideos) {
-            val localIdx = cards.indexOfFirst {
+        // Silent multi-page auto-locate: do NOT render page 1 (newest videos) until we find the
+        // currently playing video (or finish scanning), so there is zero jump from newest -> old!
+        if (pendingAutoLocate && !userNavigatedVideos && activeTab == Tab.VIDEOS) {
+            val targetIdx = allLoadedVideos.indexOfFirst {
                 (currentBvid.isNotEmpty() && it.bvid == currentBvid) ||
                     (currentAid > 0L && it.aid == currentAid)
             }
-            if (localIdx >= 0) {
-                val targetIdx = startIdx + localIdx
+            if (targetIdx >= 0) {
                 pendingAutoLocate = false
                 didAutoLocateVideo = true
+                progressBar.visibility = View.GONE
+                videosAdapter.submitList(allLoadedVideos, append = false)
+                updateAdaptiveSize()
                 val gen = ++autoLocateGeneration
+                pendingScrollTargetPos = targetIdx
                 scrollRecyclerToCenter(videosRecycler, targetIdx)
                 focusRecyclerPositionAfterLayout(
                     rv = videosRecycler,
@@ -1856,24 +1896,22 @@ class UserProfileDialog(
                 )
                 return
             }
-            // Not in this page yet: auto-fetch next page up to MAX_AUTO_LOCATE_PAGES unless user navigates
             if (videosHasMore && videosPage < MAX_AUTO_LOCATE_PAGES) {
-                if (!append && videosAdapter.itemCount > 0) {
-                    val gen = ++autoLocateGeneration
-                    focusRecyclerPositionAfterLayout(
-                        rv = videosRecycler,
-                        targetPos = 0,
-                        attempt = 0,
-                        expectedAutoLocateGen = gen
-                    )
-                }
+                progressBar.visibility = View.VISIBLE
+                emptyOrErrorTv.visibility = View.GONE
                 videosPage++
                 loadVideos(append = true)
                 return
             }
+            // Exhausted auto-locate window: reveal loaded videos starting at top
             pendingAutoLocate = false
             didAutoLocateVideo = true
-            if (!append && videosAdapter.itemCount > 0) {
+            progressBar.visibility = View.GONE
+            videosAdapter.submitList(allLoadedVideos, append = false)
+            updateAdaptiveSize()
+            if (allLoadedVideos.isEmpty()) {
+                showEmpty("暂无投稿视频")
+            } else {
                 val gen = ++autoLocateGeneration
                 focusRecyclerPositionAfterLayout(
                     rv = videosRecycler,
@@ -1885,6 +1923,19 @@ class UserProfileDialog(
             }
             return
         }
+
+        val submitFull = append && videosAdapter.itemCount == 0 && allLoadedVideos.size > cards.size
+        if (submitFull) {
+            videosAdapter.submitList(allLoadedVideos, append = false)
+        } else {
+            videosAdapter.submitList(cards, append)
+        }
+        updateAdaptiveSize()
+        if (!append && videosAdapter.itemCount == 0 && activeTab == Tab.VIDEOS) {
+            showEmpty("暂无投稿视频")
+            return
+        }
+        if (activeTab != Tab.VIDEOS) return
 
         if (!append && !isSelf && !didAutoLocateVideo && cards.isNotEmpty()) {
             didAutoLocateVideo = true

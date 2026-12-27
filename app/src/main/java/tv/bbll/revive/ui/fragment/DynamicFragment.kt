@@ -272,6 +272,7 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
             var feedPage = 1
             var feedOffset: Long? = null
             var feedHasMore = true
+            var didInitialSubmit = false
 
             while (feedHasMore && feedPage <= MAX_UPDATE_FEED_PAGES) {
                 val res = biliExtApi.fetchDynamicVideoFeedUps(page = feedPage, offset = feedOffset)
@@ -295,7 +296,8 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
                         )
                     )
                 }
-                if (feedPage == 1 && recentRaw.isNotEmpty()) {
+                if (!didInitialSubmit && seenInFeed.size >= MIN_INITIAL_UP_DISPLAY_COUNT) {
+                    didInitialSubmit = true
                     val sorted = UpListSorter.mergeAndSortByUpdateTime(recentRaw)
                     submitSortedUps(sorted)
                 }
@@ -806,6 +808,7 @@ class DynamicFragment : Fragment(), tv.bbll.revive.ui.view.Refreshable {
         private const val ARG_FOCUS_FOLLOWING_LIST = "focus_following_list"
         private const val ALL_UPLOADS_LABEL = "全部投稿"
         private const val MAX_UPDATE_FEED_PAGES = 15
+        private const val MIN_INITIAL_UP_DISPLAY_COUNT = 20
         private const val MAX_FOLLOWING_PAGES = 60
         private const val BACKFILL_BATCH_APPLY_SIZE = 5
         private const val BACKFILL_REQUEST_DELAY_MS = 120L
