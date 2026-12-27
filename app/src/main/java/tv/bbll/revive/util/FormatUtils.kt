@@ -38,6 +38,18 @@ object FormatUtils {
         return SimpleDateFormat(pattern, Locale.CHINA).format(Date(epochSec * 1000L))
     }
 
+    fun formatPublishTime(epochSec: Long, nowMs: Long = System.currentTimeMillis()): String {
+        if (epochSec <= 0L) return ""
+        val nowCal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val itemCal = Calendar.getInstance().apply { timeInMillis = epochSec * 1000L }
+        val pattern = if (nowCal.get(Calendar.YEAR) == itemCal.get(Calendar.YEAR)) {
+            "M月d日 HH:mm"
+        } else {
+            "yyyy年M月d日 HH:mm"
+        }
+        return SimpleDateFormat(pattern, Locale.CHINA).format(Date(epochSec * 1000L))
+    }
+
     fun formatCommentTime(ctimeSec: Long): String {
         val diff = (System.currentTimeMillis() / 1000L - ctimeSec).coerceAtLeast(0L)
         return when {

@@ -21,6 +21,17 @@ class FormatAndImageUrlUtilsTest {
     }
 
     @Test
+    fun formatPublishTime_omitsYearForCurrentYearAndIncludesYearForPastYears() {
+        val calNow = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 27, 15, 0, 0) }
+        val sameYear = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.MARCH, 2, 17, 20, 0) }
+        val pastYear = java.util.Calendar.getInstance().apply { set(2023, java.util.Calendar.MARCH, 2, 17, 20, 0) }
+
+        assertEquals("3月2日 17:20", FormatUtils.formatPublishTime(sameYear.timeInMillis / 1000L, calNow.timeInMillis))
+        assertEquals("2023年3月2日 17:20", FormatUtils.formatPublishTime(pastYear.timeInMillis / 1000L, calNow.timeInMillis))
+        assertEquals("", FormatUtils.formatPublishTime(0L, calNow.timeInMillis))
+    }
+
+    @Test
     fun imageUrlUtils_normalizesAndSizesBiliUrls() {
         assertEquals("https://i0.hdslb.com/a.jpg", ImageUrlUtils.normalizeHttps("//i0.hdslb.com/a.jpg"))
         assertEquals("https://i0.hdslb.com/a.jpg", ImageUrlUtils.normalizeHttps("http://i0.hdslb.com/a.jpg"))

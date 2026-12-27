@@ -14,9 +14,6 @@ import tv.bbll.revive.util.ThemePalette
 import tv.bbll.revive.util.VideoStaffHelper
 import tv.bbll.revive.util.dp
 import tv.bbll.revive.util.dpF
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * Renders the top subtitle row of [MyPlayerControlView]: collaborative UP staff chips or single UP
@@ -103,8 +100,7 @@ object PlayerSubtitleBinder {
         val parts = mutableListOf<String>()
         if (viewCount > 0L) parts.add("${FormatUtils.formatCount(viewCount)}次观看")
         if (pubDateSec > 0L) {
-            val fmt = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(pubDateSec * 1000L))
-            parts.add("发布于: $fmt")
+            parts.add("发布于: ${FormatUtils.formatPublishTime(pubDateSec)}")
         }
         if (watchingTotal.isNotEmpty()) parts.add("${watchingTotal}人正在看")
         val suffix = parts.joinToString(" · ")
