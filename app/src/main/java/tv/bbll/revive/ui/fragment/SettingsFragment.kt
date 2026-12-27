@@ -491,8 +491,8 @@ class SettingsFragment : Fragment() {
                     "开启投屏服务后可用"
                 }
                 val levelCodes = listOf("E", "W", "I", "D")
-                val levelLabels = listOf("ERROR (最克制)", "WARN", "INFO", "DEBUG (全部)")
-                val curLevelLabel = levelLabels.getOrElse(levelCodes.indexOf(appPrefs.logMinLevel)) { "ERROR (最克制)" }
+                val levelLabels = listOf("ERROR", "WARN", "INFO", "DEBUG (全部)")
+                val curLevelLabel = levelLabels.getOrElse(levelCodes.indexOf(appPrefs.logMinLevel)) { "ERROR" }
                 listOf(
                     SettingRow("查看应用日志", "${AppLog.count()} 条") {
                         AppLogDialog.show(ctx, AppLogDialog.Mode.APP) {
@@ -541,7 +541,7 @@ class SettingsFragment : Fragment() {
                             }
                         }
                     },
-                    SettingRow("重置日志设置", "恢复默认克制配置") {
+                    SettingRow("重置日志设置", "恢复默认配置") {
                         showOptionDialog("重置日志设置", listOf("确认重置", "取消"), 0) { idx ->
                             if (idx == 0) {
                                 appPrefs.logMinLevel = "E"
