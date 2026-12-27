@@ -10,9 +10,12 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
 /**
- * TV-friendly Grid RecyclerView that navigates deterministically by adapter position on
- * DPAD_DOWN / DPAD_RIGHT (and inner DPAD_UP / DPAD_LEFT) so rapid scrolling never escapes
- * focus sideways into sibling panels (such as DynamicFragment's left UP主 sidebar).
+ * TV-friendly RecyclerView with deterministic adapter-position D-pad navigation for
+ * [GridLayoutManager] and configurable edge focus trapping.
+ *
+ * Used by both [tv.bbll.revive.ui.fragment.DynamicFragment] (allowing DPAD_LEFT from column 0
+ * into the UP主 sidebar) and [tv.bbll.revive.ui.dialog.UserProfileDialog] (trapping all edges
+ * and routing right-edge navigation to the quick-jump rail).
  */
 class GridFocusRecyclerView @JvmOverloads constructor(
     context: Context,
@@ -21,8 +24,14 @@ class GridFocusRecyclerView @JvmOverloads constructor(
 ) : RecyclerView(context, attrs, defStyleAttr) {
 
     var onRequestLoadMore: (() -> Unit)? = null
+    var trapLeftEdge: Boolean = false
+    var onTopEdgeEscape: (() -> Unit)? = null
+    var onRightEdgeFocusSearch: ((currentPos: Int) -> View?)? = null
+    var onPositionFocused: ((pos: Int) -> Unit)? = null
+    var onPendingScrollTargetChanged: ((pos: Int) -> Unit)? = null
+    var isHostAlive: (() -> Boolean)? = null
 
-    private var lastAdapterPos: Int = 0
+    var lastAdapterPos: Int = 0
     private var lastRepeatNavMs: Long = 0L
 
     init {
@@ -34,90 +43,127 @@ class GridFocusRecyclerView @JvmOverloads constructor(
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val grid = layoutManager as? GridLayoutManager
         if (grid != null && event.action == KeyEvent.ACTION_DOWN) {
-            val count = adapter?.itemCount ?: 0
-            if (count > 0) {
-                val span = grid.spanCount.coerceAtLeast(1)
-                val focused = findFocus()
-                val currentPos = if (focused != null && focused !== this) {
-                    findContainingViewHolder(focused)?.bindingAdapterPosition
-                        ?.takeIf { it != NO_POSITION }
-                        ?: lastAdapterPos
-                } else {
-                    lastAdapterPos
-                }.coerceIn(0, count - 1)
-                val now = System.currentTimeMillis()
-
-                when (event.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (currentPos >= count - span * 3) {
-                            onRequestLoadMore?.invoke()
-                        }
-                        if (event.repeatCount > 0) {
-                            if (now - lastRepeatNavMs < 85L) return true
-                            lastRepeatNavMs = now
-                        }
-                        val nextPos = when {
-                            currentPos + span < count -> currentPos + span
-                            currentPos / span < (count - 1) / span -> count - 1
-                            else -> currentPos
-                        }
-                        if (nextPos != currentPos) {
-                            moveFocusTo(nextPos)
-                        } else {
-                            onRequestLoadMore?.invoke()
-                            val vh = findViewHolderForAdapterPosition(currentPos)
-                            if (vh != null && vh.itemView.bottom > height - paddingBottom) {
-                                scrollBy(0, vh.itemView.bottom - (height - paddingBottom))
-                            }
-                        }
-                        return true
-                    }
-
-                    KeyEvent.KEYCODE_DPAD_UP -> {
-                        if (currentPos < span) {
-                            // Stop at row 0 when holding UP; allow clean single-press UP to exit to top tab bar
-                            return event.repeatCount > 0
-                        }
-                        if (event.repeatCount > 0) {
-                            if (now - lastRepeatNavMs < 85L) return true
-                            lastRepeatNavMs = now
-                        }
-                        moveFocusTo(currentPos - span)
-                        return true
-                    }
-
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (currentPos % span < span - 1 && currentPos + 1 < count) {
-                            moveFocusTo(currentPos + 1)
-                        }
-                        return true
-                    }
-
-                    KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (currentPos % span > 0) {
-                            moveFocusTo(currentPos - 1)
-                            return true
-                        }
-                        // Allow column 0 to move left into the UP主 sidebar
-                        return false
-                    }
-                }
-            }
+            return handleGridKeyDown(grid, event)
         }
         return super.dispatchKeyEvent(event)
     }
 
+    /**
+     * Handles deterministic grid D-pad navigation for [KeyEvent.ACTION_DOWN].
+     * Also callable directly by a host dialog when focus was transiently held by the container.
+     */
+    fun handleGridKeyDown(grid: GridLayoutManager, event: KeyEvent, now: Long = System.currentTimeMillis()): Boolean {
+        val count = adapter?.itemCount ?: 0
+        if (count <= 0) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                val escape = onTopEdgeEscape
+                if (escape != null) {
+                    escape.invoke()
+                    return true
+                }
+                return false
+            }
+            return trapLeftEdge
+        }
+
+        val span = grid.spanCount.coerceAtLeast(1)
+        val focused = findFocus()
+        val currentPos = if (focused != null && focused !== this) {
+            findContainingViewHolder(focused)?.bindingAdapterPosition
+                ?.takeIf { it != NO_POSITION }
+                ?: lastAdapterPos
+        } else {
+            lastAdapterPos
+        }.coerceIn(0, count - 1)
+
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (currentPos >= count - span * 3) {
+                    onRequestLoadMore?.invoke()
+                }
+                if (event.repeatCount > 0) {
+                    if (now - lastRepeatNavMs < 85L) return true
+                    lastRepeatNavMs = now
+                }
+                val nextPos = when {
+                    currentPos + span < count -> currentPos + span
+                    currentPos / span < (count - 1) / span -> count - 1
+                    else -> currentPos
+                }
+                if (nextPos != currentPos) {
+                    moveFocusToPosition(nextPos)
+                } else {
+                    onRequestLoadMore?.invoke()
+                    val vh = findViewHolderForAdapterPosition(currentPos)
+                    if (vh != null && vh.itemView.bottom > height - paddingBottom) {
+                        scrollBy(0, vh.itemView.bottom - (height - paddingBottom))
+                    }
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (currentPos < span) {
+                    if (event.repeatCount > 0) return true
+                    val escape = onTopEdgeEscape
+                    if (escape != null) {
+                        escape.invoke()
+                        return true
+                    }
+                    return false
+                }
+                if (event.repeatCount > 0) {
+                    if (now - lastRepeatNavMs < 85L) return true
+                    lastRepeatNavMs = now
+                }
+                moveFocusToPosition(currentPos - span)
+                true
+            }
+
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (currentPos % span < span - 1 && currentPos + 1 < count) {
+                    moveFocusToPosition(currentPos + 1)
+                } else {
+                    val rightTarget = onRightEdgeFocusSearch?.invoke(currentPos)
+                    rightTarget?.requestFocus()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (currentPos % span > 0) {
+                    moveFocusToPosition(currentPos - 1)
+                    true
+                } else {
+                    trapLeftEdge
+                }
+            }
+
+            else -> false
+        }
+    }
+
     override fun focusSearch(focused: View?, direction: Int): View? {
         val next = super.focusSearch(focused, direction)
-        if (focused != null && (direction == View.FOCUS_DOWN || direction == View.FOCUS_RIGHT)) {
+        val shouldTrap = direction == View.FOCUS_DOWN ||
+            direction == View.FOCUS_RIGHT ||
+            (trapLeftEdge && direction == View.FOCUS_LEFT)
+        if (focused != null && shouldTrap) {
             if (next == null || !isInsideSelf(next)) {
+                if (direction == View.FOCUS_RIGHT) {
+                    val pos = findContainingViewHolder(focused)?.bindingAdapterPosition
+                        ?.takeIf { it != NO_POSITION }
+                        ?: lastAdapterPos
+                    val target = onRightEdgeFocusSearch?.invoke(pos)
+                    if (target != null) return target
+                }
                 return focused
             }
         }
         return next
     }
 
-    private fun isInsideSelf(view: View): Boolean {
+    fun isInsideSelf(view: View): Boolean {
         if (view === this) return true
         var cur = view.parent
         while (cur != null) {
@@ -127,15 +173,45 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         return false
     }
 
-    private fun moveFocusTo(targetPos: Int) {
+    /**
+     * Temporarily focuses this RecyclerView itself so scrolling off-screen never detaches a
+     * focused child ViewHolder and lets Android jump focus to an unrelated header button.
+     */
+    fun holdFocusOnSelf() {
+        val prev = descendantFocusability
+        descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        requestFocus()
+        descendantFocusability = prev
+    }
+
+    fun scrollPositionToCenter(targetPos: Int) {
+        val lm = layoutManager as? LinearLayoutManager
+        if (lm != null && height > 0) {
+            val approxH = getChildAt(0)?.height?.takeIf { it > 0 } ?: (height / 2)
+            lm.scrollToPositionWithOffset(targetPos, ((height - approxH) / 3).coerceAtLeast(0))
+        } else {
+            scrollToPosition(targetPos)
+        }
+    }
+
+    fun moveFocusToPosition(
+        targetPos: Int,
+        alignBottom: Boolean = false,
+        isAlive: () -> Boolean = { isAttachedToWindow },
+        onPendingScrollStart: ((Int) -> Unit)? = null,
+        onPendingScrollEnd: (() -> Unit)? = null,
+        onFocused: (() -> Unit)? = null
+    ) {
         val count = adapter?.itemCount ?: 0
         if (count <= 0) return
         val safePos = targetPos.coerceIn(0, count - 1)
         lastAdapterPos = safePos
+        onPositionFocused?.invoke(safePos)
 
         val vh = findViewHolderForAdapterPosition(safePos)
         if (vh != null) {
             val itemView = vh.itemView
+            // Focus the target FIRST while attached so scrolling never detaches a focused view.
             itemView.requestFocus()
             val minTop = paddingTop
             val maxBottom = height - paddingBottom
@@ -144,32 +220,80 @@ class GridFocusRecyclerView @JvmOverloads constructor(
             } else if (itemView.bottom > maxBottom) {
                 scrollBy(0, itemView.bottom - maxBottom)
             }
+            onFocused?.invoke()
             return
         }
 
-        val prev = descendantFocusability
-        descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
-        requestFocus()
-        descendantFocusability = prev
-
-        val lm = layoutManager as? LinearLayoutManager
-        if (lm != null && height > 0) {
-            val approxH = getChildAt(0)?.height?.takeIf { it > 0 } ?: (height / 2)
-            lm.scrollToPositionWithOffset(safePos, ((height - approxH) / 3).coerceAtLeast(0))
-        } else {
+        val effectiveAlignBottom = alignBottom || safePos == count - 1
+        val aliveCheck = isHostAlive ?: isAlive
+        onPendingScrollStart?.invoke(safePos)
+        onPendingScrollTargetChanged?.invoke(safePos)
+        holdFocusOnSelf()
+        if (effectiveAlignBottom) {
             scrollToPosition(safePos)
+        } else {
+            scrollPositionToCenter(safePos)
         }
-        focusAfterLayout(safePos, 0)
+        focusPositionAfterLayout(
+            targetPos = safePos,
+            attempt = 0,
+            isAlive = aliveCheck,
+            alignBottom = effectiveAlignBottom,
+            onPendingScrollEnd = {
+                onPendingScrollTargetChanged?.invoke(NO_POSITION)
+                onPendingScrollEnd?.invoke()
+            },
+            onFocused = onFocused ?: if (safePos == count - 1) {
+                { onRequestLoadMore?.invoke() }
+            } else {
+                null
+            }
+        )
     }
 
-    private fun focusAfterLayout(targetPos: Int, attempt: Int) {
+    fun focusPositionAfterLayout(
+        targetPos: Int,
+        attempt: Int = 0,
+        isAlive: () -> Boolean = { isAttachedToWindow },
+        shouldContinue: () -> Boolean = { true },
+        alignBottom: Boolean = false,
+        onPendingScrollEnd: (() -> Unit)? = null,
+        onFocused: (() -> Unit)? = null
+    ) {
         postOnAnimation {
-            val vh = findViewHolderForAdapterPosition(targetPos)
+            if (!isAlive() || !shouldContinue()) return@postOnAnimation
+            val count = adapter?.itemCount ?: 0
+            if (count <= 0) {
+                onPendingScrollEnd?.invoke()
+                return@postOnAnimation
+            }
+            val safePos = targetPos.coerceIn(0, count - 1)
+            val vh = findViewHolderForAdapterPosition(safePos)
             if (vh != null) {
+                onPendingScrollEnd?.invoke()
+                lastAdapterPos = safePos
+                onPositionFocused?.invoke(safePos)
                 vh.itemView.requestFocus()
-            } else if (attempt < 8) {
-                scrollToPosition(targetPos)
-                focusAfterLayout(targetPos, attempt + 1)
+                onFocused?.invoke()
+            } else if (attempt < 10) {
+                if (alignBottom) {
+                    scrollToPosition(safePos)
+                } else {
+                    scrollPositionToCenter(safePos)
+                }
+                focusPositionAfterLayout(
+                    targetPos = safePos,
+                    attempt = attempt + 1,
+                    isAlive = isAlive,
+                    shouldContinue = shouldContinue,
+                    alignBottom = alignBottom,
+                    onPendingScrollEnd = onPendingScrollEnd,
+                    onFocused = onFocused
+                )
+            } else {
+                onPendingScrollEnd?.invoke()
+                getChildAt((childCount - 1).takeIf { alignBottom } ?: 0)?.requestFocus()
+                onFocused?.invoke()
             }
         }
     }
