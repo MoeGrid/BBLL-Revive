@@ -1,6 +1,7 @@
 package tv.bbll.revive.ui.view
 
 import android.content.Context
+import android.graphics.Rect
 import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.SoundEffectConstants
@@ -37,6 +38,21 @@ class GridFocusRecyclerView @JvmOverloads constructor(
 
     var lastAdapterPos: Int = 0
     private var lastRepeatNavMs: Long = 0L
+    private var suppressAutoScrollOnFocus: Boolean = false
+
+    override fun requestChildRectangleOnScreen(child: View, rect: Rect, immediate: Boolean): Boolean {
+        if (suppressAutoScrollOnFocus) return false
+        return super.requestChildRectangleOnScreen(child, rect, immediate)
+    }
+
+    private fun requestFocusWithoutAutoScroll(view: View) {
+        suppressAutoScrollOnFocus = true
+        try {
+            view.requestFocus()
+        } finally {
+            suppressAutoScrollOnFocus = false
+        }
+    }
 
     init {
         itemAnimator = null
@@ -332,7 +348,8 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         val vh = findViewHolderForAdapterPosition(safePos)
         if (vh != null) {
             val itemView = vh.itemView
-            itemView.requestFocus()
+            requestFocusWithoutAutoScroll(itemView)
+            stopScroll()
             val lookahead = itemView.height.coerceIn(0, (height / 4).coerceAtLeast(0))
             val minTop = paddingTop + if (!movingDown && safePos > 0) lookahead else 0
             val maxBottom = height - paddingBottom - if (movingDown && safePos < count - 1) lookahead else 0
@@ -369,7 +386,8 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         val vh = findViewHolderForAdapterPosition(safePos)
         if (vh != null) {
             val itemView = vh.itemView
-            itemView.requestFocus()
+            requestFocusWithoutAutoScroll(itemView)
+            stopScroll()
             val lookahead = (itemView.height * 0.35f).toInt().coerceIn(0, (height / 5).coerceAtLeast(0))
             val span = (layoutManager as? GridLayoutManager)?.spanCount?.coerceAtLeast(1) ?: 1
             val isFirstRow = safePos < span
@@ -420,7 +438,8 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         if (vh != null) {
             val itemView = vh.itemView
             // Focus the target FIRST while attached so scrolling never detaches a focused view.
-            itemView.requestFocus()
+            requestFocusWithoutAutoScroll(itemView)
+            stopScroll()
             val minTop = paddingTop
             val maxBottom = height - paddingBottom
             if (itemView.top < minTop) {
