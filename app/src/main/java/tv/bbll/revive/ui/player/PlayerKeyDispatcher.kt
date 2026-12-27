@@ -30,8 +30,9 @@ class PlayerKeyDispatcher(
             return playerView.settingView.dispatchKeyEvent(event)
         }
 
-        if (relatedControllerProvider()?.handleKeyEvent(event) == true) {
-            return true
+        val related = relatedControllerProvider()
+        if (related?.isVisible() == true) {
+            return related.handleKeyEvent(event)
         }
 
         val comments = commentsControllerProvider()
