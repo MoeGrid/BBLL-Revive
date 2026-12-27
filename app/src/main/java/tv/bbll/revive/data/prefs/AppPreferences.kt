@@ -186,7 +186,7 @@ class AppPreferences(private val context: Context) {
         set(value) = PrefUtil.putString(context, KEY_CAST_UUID, value)
 
     var logMinLevel: String
-        get() = PrefUtil.getString(context, KEY_LOG_MIN_LEVEL, "D")
+        get() = PrefUtil.getString(context, KEY_LOG_MIN_LEVEL, "I")
         set(value) = PrefUtil.putString(context, KEY_LOG_MIN_LEVEL, value)
 
     var logRecordHttp: Boolean

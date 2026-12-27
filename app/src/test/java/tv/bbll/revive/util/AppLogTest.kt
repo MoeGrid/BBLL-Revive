@@ -21,6 +21,7 @@ class AppLogTest {
 
     @Test
     fun appendAndSnapshot_filtersByLevelAndKeywordAndSkipsMediaAssets() {
+        AppLog.applyConfig("D", 2000, true)
         AppLog.clear()
         AppLog.d("TestTag", "debug hello")
         AppLog.i("TestTag", "info target")

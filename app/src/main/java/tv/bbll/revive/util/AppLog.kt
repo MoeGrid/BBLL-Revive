@@ -54,7 +54,7 @@ object AppLog {
     @Volatile
     private var maxEntriesLimit: Int = DEFAULT_MAX_ENTRIES
     @Volatile
-    private var minRecordLevel: Level = Level.D
+    private var minRecordLevel: Level = Level.I
     @Volatile
     private var recordHttpEnabled: Boolean = true
     @Volatile
@@ -229,9 +229,25 @@ object AppLog {
             val proc = ProcessBuilder(
                 "logcat", "-d", "-v", "threadtime", "-t", safeLines.toString(), "--pid=$pid"
             ).redirectErrorStream(true).start()
-            val out = proc.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            proc.waitFor()
-            out.ifBlank { "(进程 logcat 为空或被系统 ROM 限制读取)" }
+            val sb = StringBuilder()
+            val readerThread = Thread {
+                runCatching {
+                    proc.inputStream.bufferedReader(Charsets.UTF_8).use { br ->
+                        sb.append(br.readText())
+                    }
+                }
+            }
+            readerThread.start()
+            readerThread.join(2500L)
+            if (readerThread.isAlive) {
+                proc.destroy()
+            }
+            val out = sb.toString().trim()
+            when {
+                out.isEmpty() || out.matches(Regex("""^uid=\d+$""")) ->
+                    "(当前设备系统 ROM 限制读取 logcat，请直接查看「应用日志」与「崩溃日志」)"
+                else -> out
+            }
         }.getOrElse { e ->
             "(读取进程 logcat 失败: ${e.javaClass.simpleName}: ${e.message})"
         }
