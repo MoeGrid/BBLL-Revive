@@ -36,6 +36,8 @@ import tv.bbll.revive.ui.fragment.VideoDetailFragment
 import tv.bbll.revive.ui.player.VideoPlayerFragment
 import tv.bbll.revive.ui.view.TabBarView
 import tv.bbll.revive.update.AppUpdater
+import tv.bbll.revive.util.AppLog
+import tv.bbll.revive.util.UiDebugTracer
 import java.lang.ref.WeakReference
 
 class MainActivity : AppCompatActivity() {
@@ -134,6 +136,7 @@ class MainActivity : AppCompatActivity() {
 
         tabBarView.updateAvatar(appState.avatar)
         tabBarView.onTabSelected = { tab -> handleTabSelection(tab) }
+        UiDebugTracer.attachFocusTracer("Main", window.decorView)
 
         supportFragmentManager.addOnBackStackChangedListener {
             val inPlayer = currentPlayerFragment() != null
@@ -303,6 +306,7 @@ class MainActivity : AppCompatActivity() {
         if (tab != TabBarView.Tab.AVATAR) {
             activeTab = tab
         }
+        AppLog.i("Nav", "tab=${tab.name}")
         when (tab) {
             TabBarView.Tab.SEARCH -> showMainFragment(SearchFragment())
             TabBarView.Tab.HOME -> showMainFragment(HomeFragment())
@@ -532,6 +536,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val player = VideoPlayerFragment.forVideo(bvid, aid, cid, title, upName, resumeSec)
+        AppLog.i("Nav", "openPlayer mode=VOD bypassDetail=$bypassDetail")
         supportFragmentManager.beginTransaction()
             .add(android.R.id.content, player, TAG_PLAYER)
             .addToBackStack(TAG_PLAYER)
@@ -557,6 +562,7 @@ class MainActivity : AppCompatActivity() {
     fun openPgcPlayer(epId: Long, seasonId: Long = 0L, cid: Long = 0L, aid: Long = 0L, title: String = "", resumeSec: Long = 0L) {
         saveFocusBeforeOverlay()
         val player = VideoPlayerFragment.forPgc(epId, seasonId, cid, aid, title, resumeSec)
+        AppLog.i("Nav", "openPlayer mode=PGC")
         supportFragmentManager.beginTransaction()
             .add(android.R.id.content, player, TAG_PLAYER)
             .addToBackStack(TAG_PLAYER)
@@ -566,6 +572,7 @@ class MainActivity : AppCompatActivity() {
     fun openLivePlayer(roomId: Long, title: String, upName: String = "", upMid: String = "") {
         saveFocusBeforeOverlay()
         val player = VideoPlayerFragment.forLive(roomId, title, upName, upMid)
+        AppLog.i("Nav", "openPlayer mode=LIVE")
         supportFragmentManager.beginTransaction()
             .add(android.R.id.content, player, TAG_PLAYER)
             .addToBackStack(TAG_PLAYER)
@@ -585,6 +592,7 @@ class MainActivity : AppCompatActivity() {
         supportFragmentManager.findFragmentByTag(TAG_PLAYER) as? VideoPlayerFragment
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        UiDebugTracer.logKeyEvent("Main", event, currentFocus)
         val player = currentPlayerFragment()
         if (player != null && player.handleKeyEvent(event)) {
             return true

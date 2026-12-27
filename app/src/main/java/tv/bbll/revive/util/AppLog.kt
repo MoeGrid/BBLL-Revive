@@ -79,6 +79,8 @@ object AppLog {
 
     fun count(): Int = synchronized(entries) { entries.size }
 
+    fun isEnabled(level: Level): Boolean = level.priority >= minRecordLevel.priority
+
     fun init(cacheDir: File?, versionLabel: String = "") {
         if (cacheDir != null) {
             crashFile = File(cacheDir, CRASH_FILE_NAME)

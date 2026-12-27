@@ -32,7 +32,9 @@ import tv.bbll.revive.ui.dialog.profile.ProfileQuickJumpRail
 import tv.bbll.revive.ui.dialog.profile.ProfileVideosTabController
 import tv.bbll.revive.ui.dialog.profile.VideoDateFilterDialog
 import tv.bbll.revive.ui.view.GridFocusRecyclerView
+import tv.bbll.revive.util.AppLog
 import tv.bbll.revive.util.ThemePalette
+import tv.bbll.revive.util.UiDebugTracer
 import tv.bbll.revive.util.VideoDateFilter
 import tv.bbll.revive.util.dp
 import tv.bbll.revive.util.dpF
@@ -161,6 +163,8 @@ class UserProfileDialog(
         root.addView(buildTabBar(focusColor, activeColor))
         root.addView(buildContentArea(focusColor, activeColor))
         focusCoordinator.attachGlobalFocusGuard(root)
+        UiDebugTracer.attachFocusTracer("ProfileDialog", root)
+        AppLog.i("Nav", "openProfileDialog isSelf=$isSelf tab=${activeTab.name}")
 
         setContentView(root)
         videosTab.recyclerView.visibility = if (activeTab == Tab.VIDEOS) View.VISIBLE else View.GONE
@@ -195,6 +199,7 @@ class UserProfileDialog(
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        UiDebugTracer.logKeyEvent("ProfileDialog", event, currentFocus)
         if (::focusCoordinator.isInitialized && focusCoordinator.handleDispatchKeyEvent(event, currentFocus)) {
             return true
         }

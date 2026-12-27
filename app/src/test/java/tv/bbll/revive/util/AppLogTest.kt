@@ -42,4 +42,30 @@ class AppLogTest {
         assertTrue(all.any { it.tag == "HTTP" && it.message.contains("404") })
         assertFalse(all.any { it.message.contains("abc.jpg") })
     }
+
+    @Test
+    fun isEnabled_reflectsConfiguredMinLevel() {
+        AppLog.applyConfig("E", 500, false)
+        assertFalse(AppLog.isEnabled(AppLog.Level.D))
+        assertFalse(AppLog.isEnabled(AppLog.Level.I))
+        assertFalse(AppLog.isEnabled(AppLog.Level.W))
+        assertTrue(AppLog.isEnabled(AppLog.Level.E))
+
+        AppLog.applyConfig("I", 500, false)
+        assertFalse(AppLog.isEnabled(AppLog.Level.D))
+        assertTrue(AppLog.isEnabled(AppLog.Level.I))
+        assertTrue(AppLog.isEnabled(AppLog.Level.W))
+
+        AppLog.applyConfig("D", 500, false)
+        assertTrue(AppLog.isEnabled(AppLog.Level.D))
+    }
+
+    @Test
+    fun uiDebugTracer_allowsNavKeysAndIgnoresTextKeys() {
+        assertTrue(UiDebugTracer.isNavigationOrControlKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+        assertTrue(UiDebugTracer.isNavigationOrControlKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+        assertTrue(UiDebugTracer.isNavigationOrControlKey(android.view.KeyEvent.KEYCODE_BACK))
+        assertFalse(UiDebugTracer.isNavigationOrControlKey(android.view.KeyEvent.KEYCODE_A))
+        assertFalse(UiDebugTracer.isNavigationOrControlKey(android.view.KeyEvent.KEYCODE_0))
+    }
 }

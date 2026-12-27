@@ -10,6 +10,8 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import tv.bbll.revive.util.AppLog
+import tv.bbll.revive.util.UiDebugTracer
 
 /**
  * TV-friendly RecyclerView with deterministic adapter-position D-pad navigation for
@@ -404,12 +406,26 @@ class GridFocusRecyclerView @JvmOverloads constructor(
             stopScroll()
             val minTop = paddingTop + if (!movingDown && !isFirstRow) topLookahead else 0
             val maxBottom = height - paddingBottom - if (movingDown) bottomLookahead else 0
-            if (itemView.top < minTop) {
-                scrollBy(0, itemView.top - minTop)
-            } else if (itemView.bottom > maxBottom) {
-                scrollBy(0, itemView.bottom - maxBottom)
+            val dy = when {
+                itemView.top < minTop -> itemView.top - minTop
+                itemView.bottom > maxBottom -> itemView.bottom - maxBottom
+                else -> 0
+            }
+            if (dy != 0) scrollBy(0, dy)
+            if (AppLog.isEnabled(AppLog.Level.D)) {
+                AppLog.d(
+                    "GridFocus",
+                    "stepGrid ${UiDebugTracer.describeView(this)} dir=${if (movingDown) "DOWN" else "UP"} pos=$safePos/$count attached=true top=${itemView.top} bottom=${itemView.bottom} dy=$dy"
+                )
             }
             return
+        }
+
+        if (AppLog.isEnabled(AppLog.Level.D)) {
+            AppLog.d(
+                "GridFocus",
+                "stepGrid ${UiDebugTracer.describeView(this)} dir=${if (movingDown) "DOWN" else "UP"} pos=$safePos/$count attached=false"
+            )
         }
 
         val aliveCheck = isHostAlive ?: { isAttachedToWindow }
@@ -552,6 +568,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
                     onFocused = onFocused
                 )
             } else {
+                AppLog.w("GridFocus", "focusPositionAfterLayout timeout ${UiDebugTracer.describeView(this)} target=$safePos/$count")
                 onPendingScrollEnd?.invoke()
                 getChildAt((childCount - 1).takeIf { alignBottom } ?: 0)?.let {
                     requestFocusWithoutAutoScroll(it)
