@@ -13,17 +13,19 @@ object MediaCardMapper {
     fun fromVideo(v: VideoModel, fallbackUpName: String = ""): MediaCardItem {
         val views = v.stat?.view ?: 0L
         val dm = v.stat?.danmaku ?: 0L
+        val pubSec = if (v.pubdate > 0L) v.pubdate else v.pub_time
         return MediaCardItem(
             title = v.title.orEmpty(),
             coverUrl = if (!v.pic.isNullOrEmpty()) v.pic else v.cover.orEmpty(),
             upName = v.owner?.name.orEmpty().ifEmpty { fallbackUpName },
-            pubTimeText = FormatUtils.formatRelativeTime(if (v.pubdate > 0L) v.pubdate else v.pub_time),
+            pubTimeText = FormatUtils.formatRelativeTime(pubSec),
             playCountText = FormatUtils.formatCount(views),
             danmakuText = FormatUtils.formatCount(dm),
             durationText = FormatUtils.formatDuration(v.duration),
             bvid = v.bvid.orEmpty(),
             aid = v.aid,
-            cid = v.cid
+            cid = v.cid,
+            pubTimestampSec = pubSec
         )
     }
 

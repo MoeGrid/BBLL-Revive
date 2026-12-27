@@ -29,7 +29,8 @@ data class MediaCardItem(
     val seasonId: Long = 0L,
     val extraId: String = "",
     val isLive: Boolean = false,
-    val roomId: Long = 0L
+    val roomId: Long = 0L,
+    val pubTimestampSec: Long = 0L
 )
 
 class VideoGridAdapter(
