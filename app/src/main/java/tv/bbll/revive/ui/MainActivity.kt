@@ -13,27 +13,19 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.koin.android.ext.android.inject
 import tv.bbll.revive.AppState
 import tv.bbll.revive.R
+import tv.bbll.revive.cast.CastManager
 import tv.bbll.revive.data.account.AccountManager
 import tv.bbll.revive.data.prefs.AppPreferences
-import tv.bbll.revive.cast.CastDebugLog
-import tv.bbll.revive.cast.CastManager
-import tv.bbll.revive.cast.CastPlayRequest
-import tv.bbll.revive.cast.CastPlaybackState
-import tv.bbll.revive.cast.CastPlayerBridge
-import tv.bbll.revive.model.user.UserDetailInfoModel
 import tv.bbll.revive.network.BiliExtApi
-import tv.bbll.revive.network.NetResultCallback
 import tv.bbll.revive.network.NetworkManager
-import tv.bbll.revive.network.response.BaseResponse
-import tv.bbll.revive.network.response.GetBiliTicketWrapper
-import tv.bbll.revive.ui.dialog.AccountSwitchDialog
 import tv.bbll.revive.ui.dialog.FollowersDialog
 import tv.bbll.revive.ui.dialog.UserProfileDialog
+import tv.bbll.revive.ui.fragment.AllSeriesFragment
 import tv.bbll.revive.ui.fragment.CategoryFragment
 import tv.bbll.revive.ui.fragment.DynamicFragment
-import tv.bbll.revive.ui.fragment.AllSeriesFragment
 import tv.bbll.revive.ui.fragment.HomeFragment
 import tv.bbll.revive.ui.fragment.LiveFragment
 import tv.bbll.revive.ui.fragment.MeFragment
@@ -44,10 +36,9 @@ import tv.bbll.revive.ui.fragment.VideoDetailFragment
 import tv.bbll.revive.ui.player.VideoPlayerFragment
 import tv.bbll.revive.ui.view.TabBarView
 import tv.bbll.revive.update.AppUpdater
-import org.koin.android.ext.android.inject
 import java.lang.ref.WeakReference
 
-class MainActivity : AppCompatActivity(), CastPlayerBridge {
+class MainActivity : AppCompatActivity() {
 
     private val networkManager: NetworkManager by inject()
     private val biliExtApi: BiliExtApi by inject()
@@ -61,10 +52,12 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
     private lateinit var divideView: View
     private lateinit var mainBackgroundImage: View
     private lateinit var rootLayout: View
+    private lateinit var accountSessionController: MainAccountSessionController
+    private lateinit var mainCastBridge: MainCastBridge
+
     private var lastBackPressMs = 0L
     private var pendingTabAfterLogin: TabBarView.Tab? = null
     private var activeTab: TabBarView.Tab? = null
-    private var pendingRestoreAccount: AccountManager.SavedAccount? = null
 
     private var appliedTheme: String = ""
     private var lastFocusedBeforeOverlay: WeakReference<View>? = null
@@ -87,6 +80,57 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
         rootLayout = mainBackgroundImage.parent as View
         applyTheme()
         applyFullScreenMode()
+
+        accountSessionController = MainAccountSessionController(
+            context = this,
+            networkManager = networkManager,
+            appState = appState,
+            accountManager = accountManager,
+            isHostAlive = { !isFinishing && !isDestroyed },
+            onAvatarChanged = { avatar -> tabBarView.updateAvatar(avatar) },
+            onOpenSignIn = { openSignIn() },
+            onAccountSwitched = {
+                val targetTab = activeTab ?: TabBarView.Tab.HOME
+                tabBarView.selectTab(targetTab)
+                handleTabSelection(targetTab)
+            },
+            onSignedOutComplete = {
+                activeTab = TabBarView.Tab.HOME
+                tabBarView.selectTab(TabBarView.Tab.HOME)
+                showMainFragment(HomeFragment())
+            }
+        )
+
+        mainCastBridge = MainCastBridge(
+            context = this,
+            isHostAlive = { !isFinishing && !isDestroyed },
+            currentPlayerFragment = { currentPlayerFragment() },
+            popPlayerImmediate = { runCatching { supportFragmentManager.popBackStackImmediate() } },
+            popPlayer = { runCatching { supportFragmentManager.popBackStack() } },
+            postDelayed = { delayMs, block -> window.decorView.postDelayed(block, delayMs) },
+            openLivePlayer = { roomId, title -> openLivePlayer(roomId, title) },
+            openPgcPlayer = { epId, seasonId, cid, aid, title, resumeSec ->
+                openPgcPlayer(
+                    epId = epId,
+                    seasonId = seasonId,
+                    cid = cid,
+                    aid = aid,
+                    title = title,
+                    resumeSec = resumeSec
+                )
+            },
+            openVideoPlayer = { bvid, aid, cid, title, resumeSec ->
+                openVideoPlayer(
+                    bvid = bvid,
+                    aid = aid,
+                    cid = cid,
+                    title = title,
+                    upName = "",
+                    resumeSec = resumeSec,
+                    bypassDetail = true
+                )
+            }
+        )
 
         tabBarView.updateAvatar(appState.avatar)
         tabBarView.onTabSelected = { tab -> handleTabSelection(tab) }
@@ -114,8 +158,8 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
         lifecycleScope.launch(Dispatchers.IO) {
             appPrefs.enforceCacheLimit(cacheDir)
         }
-        initSession()
-        castManager.attachBridge(this)
+        accountSessionController.initSession()
+        castManager.attachBridge(mainCastBridge)
         castManager.startIfEnabled()
         if (savedInstanceState == null && appPrefs.autoCheckUpdate) {
             lifecycleScope.launch {
@@ -140,7 +184,9 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
 
     override fun onDestroy() {
         super.onDestroy()
-        castManager.detachBridge(this)
+        if (::mainCastBridge.isInitialized) {
+            castManager.detachBridge(mainCastBridge)
+        }
         castManager.stop()
     }
 
@@ -244,8 +290,8 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
     }
 
     private fun handleTabSelection(tab: TabBarView.Tab) {
-        if (tab != TabBarView.Tab.AVATAR && pendingRestoreAccount != null) {
-            restorePendingAccount(silent = false)
+        if (tab != TabBarView.Tab.AVATAR && accountSessionController.hasPendingRestoreAccount()) {
+            accountSessionController.restorePendingAccount(silent = false)
         }
         if (tab == activeTab && tab != TabBarView.Tab.AVATAR && tab != TabBarView.Tab.SETTING && tab != TabBarView.Tab.SEARCH) {
             val current = supportFragmentManager.findFragmentById(R.id.container)
@@ -281,8 +327,8 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
             TabBarView.Tab.AVATAR -> {
                 if (appState.isLogin) {
                     showUserInfoDialog()
-                } else if (accountManager.listAccounts().isNotEmpty()) {
-                    showAccountSwitchDialog()
+                } else if (accountSessionController.hasSavedAccounts()) {
+                    accountSessionController.showAccountSwitchDialog()
                 } else {
                     pendingTabAfterLogin = TabBarView.Tab.HOME
                     showMainFragment(SignInFragment())
@@ -306,23 +352,10 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
             onSelectVideo = { item ->
                 openVideoPlayer(item.bvid, item.aid, item.cid, item.title, item.upName)
             },
-            onOpenFollowing = {
-                openFollowingUpList()
-            },
-            onOpenFollowers = {
-                showFollowersDialog()
-            },
-            onSwitchAccount = {
-                showAccountSwitchDialog()
-            },
-            onSignedOut = {
-                accountManager.removeAccount(currentMid)
-                networkManager.clearLocalCookies()
-                tabBarView.updateAvatar(null)
-                Toast.makeText(this, "已退出登录", Toast.LENGTH_SHORT).show()
-                tabBarView.selectTab(TabBarView.Tab.HOME)
-                showMainFragment(HomeFragment())
-            }
+            onOpenFollowing = { openFollowingUpList() },
+            onOpenFollowers = { showFollowersDialog() },
+            onSwitchAccount = { accountSessionController.showAccountSwitchDialog() },
+            onSignedOut = { accountSessionController.handleSignedOut(currentMid) }
         ).show()
     }
 
@@ -383,99 +416,10 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
         ).show()
     }
 
-    private fun saveCurrentAccountSnapshot() {
-        if (!appState.isLogin || appState.userMid <= 0L) return
-        val cookies = networkManager.exportCookieSnapshot()
-        if (cookies.isEmpty()) return
-        accountManager.saveAccount(
-            AccountManager.SavedAccount(
-                mid = appState.userMid,
-                nickname = appState.nickname,
-                avatar = appState.avatar,
-                level = appState.userLevel,
-                vipLabel = appState.userVip,
-                cookies = cookies
-            )
-        )
-    }
-
-    private fun showAccountSwitchDialog() {
-        saveCurrentAccountSnapshot()
-        AccountSwitchDialog(
-            context = this,
-            accountManager = accountManager,
-            currentMid = if (appState.isLogin) appState.userMid else 0L,
-            onSwitchAccount = { target ->
-                switchToAccount(target)
-            },
-            onAddAccount = {
-                saveCurrentAccountSnapshot()
-                pendingRestoreAccount = if (appState.isLogin && appState.userMid > 0L) {
-                    accountManager.listAccounts().firstOrNull { it.mid == appState.userMid }
-                } else {
-                    null
-                }
-                networkManager.clearLocalCookies()
-                appState.clearUser()
-                tabBarView.updateAvatar(null)
-                openSignIn()
-            },
-            onRemoveAccount = { target ->
-                accountManager.removeAccount(target.mid)
-                Toast.makeText(this, "已移除账号 ${target.nickname.ifEmpty { target.mid.toString() }}", Toast.LENGTH_SHORT).show()
-            }
-        ).show()
-    }
-
-    private fun switchToAccount(target: AccountManager.SavedAccount) {
-        pendingRestoreAccount = null
-        saveCurrentAccountSnapshot()
-        applyAccountSnapshot(target)
-        Toast.makeText(this, "已切换到 ${target.nickname.ifEmpty { "UID ${target.mid}" }}", Toast.LENGTH_SHORT).show()
-        refreshUserProfile {
-            val targetTab = activeTab ?: TabBarView.Tab.HOME
-            tabBarView.selectTab(targetTab)
-            handleTabSelection(targetTab)
-        }
-    }
-
-    private fun applyAccountSnapshot(target: AccountManager.SavedAccount) {
-        networkManager.restoreCookieSnapshot(target.cookies)
-        appState.saveUser(
-            mid = target.mid,
-            nickname = target.nickname,
-            avatar = target.avatar,
-            level = target.level,
-            vipLabel = target.vipLabel
-        )
-        tabBarView.updateAvatar(target.avatar)
-    }
-
-    private fun restorePendingAccount(silent: Boolean): Boolean {
-        val acc = pendingRestoreAccount ?: return false
-        pendingRestoreAccount = null
-        applyAccountSnapshot(acc)
-        if (!silent) {
-            Toast.makeText(this, "已恢复账号 ${acc.nickname.ifEmpty { "UID ${acc.mid}" }}", Toast.LENGTH_SHORT).show()
-        }
-        return true
-    }
-
-    private fun initSession() {
-        try {
-            networkManager.getBiliTicket(object : NetResultCallback<BaseResponse<GetBiliTicketWrapper>> {
-                override fun onResponse(response: BaseResponse<GetBiliTicketWrapper>?) {}
-                override fun onFailure(th: Throwable?) {}
-            })
-        } catch (_: Exception) {
-        }
-        refreshUserProfile()
-    }
-
     fun onLoginSuccess() {
-        pendingRestoreAccount = null
+        accountSessionController.clearPendingRestoreAccount()
         Toast.makeText(this, "登录成功", Toast.LENGTH_SHORT).show()
-        refreshUserProfile {
+        accountSessionController.refreshUserProfile {
             val target = pendingTabAfterLogin ?: TabBarView.Tab.HOME
             pendingTabAfterLogin = null
             tabBarView.selectTab(target)
@@ -484,40 +428,7 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
     }
 
     fun refreshUserProfile(onDone: (() -> Unit)? = null) {
-        networkManager.getUserDetailInfo(object : NetResultCallback<BaseResponse<UserDetailInfoModel>> {
-            override fun onResponse(response: BaseResponse<UserDetailInfoModel>?) {
-                val info = response?.data
-                if (info?.wbi_img != null) {
-                    networkManager.setWbiInfo(info.wbi_img)
-                }
-                if (info != null && info.mid > 0L) {
-                    val isVip = info.vipStatus == 1
-                    val vipLabel = info.vip_label?.text.orEmpty()
-                        .ifEmpty { if (isVip) "大会员" else "普通会员" }
-                    appState.saveUser(
-                        mid = info.mid,
-                        nickname = info.uname.orEmpty(),
-                        avatar = info.face.orEmpty(),
-                        level = info.level_info?.current_level ?: 0,
-                        vipLabel = vipLabel,
-                        isVip = isVip,
-                        coinMoney = info.money
-                    )
-                    saveCurrentAccountSnapshot()
-                } else if (response?.code == -101) {
-                    appState.clearUser()
-                }
-                if (isFinishing || isDestroyed) return
-                tabBarView.updateAvatar(appState.avatar)
-                onDone?.invoke()
-            }
-
-            override fun onFailure(th: Throwable?) {
-                if (isFinishing || isDestroyed) return
-                tabBarView.updateAvatar(appState.avatar)
-                onDone?.invoke()
-            }
-        })
+        accountSessionController.refreshUserProfile(onDone)
     }
 
     private fun showMainFragment(fragment: Fragment) {
@@ -535,8 +446,8 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
     fun openUserInfoOrSignIn() {
         if (appState.isLogin) {
             showUserInfoDialog()
-        } else if (accountManager.listAccounts().isNotEmpty()) {
-            showAccountSwitchDialog()
+        } else if (accountSessionController.hasSavedAccounts()) {
+            accountSessionController.showAccountSwitchDialog()
         } else {
             openSignIn()
         }
@@ -569,29 +480,16 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
                 }
             },
             onOpenFollowing = if (isSelfProfile) {
-                {
-                    activeTab = TabBarView.Tab.DYNAMIC
-                    tabBarView.selectTab(TabBarView.Tab.DYNAMIC)
-                    showMainFragment(DynamicFragment())
-                }
+                { openFollowingUpList() }
             } else null,
             onOpenFollowers = if (isSelfProfile) {
                 { showFollowersDialog() }
             } else null,
             onSwitchAccount = if (isSelfProfile) {
-                { showAccountSwitchDialog() }
+                { accountSessionController.showAccountSwitchDialog() }
             } else null,
             onSignedOut = if (isSelfProfile) {
-                {
-                    val removedMid = appState.userMid
-                    if (removedMid > 0L) {
-                        accountManager.removeAccount(removedMid)
-                    }
-                    appState.clearUser()
-                    tabBarView.updateAvatar("")
-                    showMainFragment(HomeFragment())
-                    tabBarView.selectTab(TabBarView.Tab.HOME)
-                }
+                { accountSessionController.handleSignedOut(midLong) }
             } else null
         ).show()
     }
@@ -674,94 +572,6 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
             .commit()
     }
 
-    override fun onCastPlay(request: CastPlayRequest) {
-        if (isFinishing || isDestroyed) return
-        if (currentPlayerFragment() != null) {
-            runCatching { supportFragmentManager.popBackStackImmediate() }
-        }
-        val label = request.title.ifEmpty {
-            when {
-                request.roomId > 0L -> "直播间 ${request.roomId}"
-                request.epId > 0L -> "番剧 ep${request.epId}"
-                request.bvid.isNotEmpty() -> request.bvid
-                else -> "av${request.aid}"
-            }
-        }
-        CastDebugLog.log("PLAYER", "启动投屏播放: $label")
-        Toast.makeText(this, "收到投屏: $label", Toast.LENGTH_SHORT).show()
-
-        when {
-            request.isLive && request.roomId > 0L -> {
-                openLivePlayer(request.roomId, request.title)
-            }
-            request.isPgc && request.epId > 0L -> {
-                openPgcPlayer(
-                    epId = request.epId,
-                    seasonId = request.seasonId,
-                    cid = request.cid,
-                    aid = request.aid,
-                    title = request.title,
-                    resumeSec = request.startPosSec
-                )
-            }
-            else -> {
-                openVideoPlayer(
-                    bvid = request.bvid,
-                    aid = request.aid,
-                    cid = request.cid,
-                    title = request.title,
-                    upName = "",
-                    resumeSec = request.startPosSec,
-                    bypassDetail = true
-                )
-            }
-        }
-        request.danmaku?.let { dm ->
-            window.decorView.postDelayed({ currentPlayerFragment()?.castSetDanmaku(dm) }, 400L)
-        }
-    }
-
-    override fun onCastPause() {
-        CastDebugLog.log("PLAYER", "投屏指令: 暂停")
-        currentPlayerFragment()?.castPause()
-    }
-
-    override fun onCastResume() {
-        CastDebugLog.log("PLAYER", "投屏指令: 继续播放")
-        currentPlayerFragment()?.castResume()
-    }
-
-    override fun onCastSeek(positionMs: Long) {
-        CastDebugLog.log("PLAYER", "投屏指令: Seek -> ${positionMs}ms")
-        currentPlayerFragment()?.castSeekTo(positionMs)
-    }
-
-    override fun onCastStop() {
-        CastDebugLog.log("PLAYER", "投屏指令: 停止并退出播放器")
-        if (currentPlayerFragment() != null && !isFinishing && !isDestroyed) {
-            runCatching { supportFragmentManager.popBackStack() }
-        }
-    }
-
-    override fun onCastSetSpeed(speed: Float) {
-        CastDebugLog.log("PLAYER", "投屏指令: 倍速 -> ${speed}x")
-        currentPlayerFragment()?.castSetSpeed(speed)
-    }
-
-    override fun onCastSetDanmaku(enabled: Boolean) {
-        CastDebugLog.log("PLAYER", "投屏指令: 弹幕 -> $enabled")
-        currentPlayerFragment()?.castSetDanmaku(enabled)
-    }
-
-    override fun onCastSetQuality(qn: Int) {
-        CastDebugLog.log("PLAYER", "投屏指令: 清晰度 -> qn=$qn")
-        currentPlayerFragment()?.castSetQuality(qn)
-    }
-
-    override fun getCastPlaybackState(): CastPlaybackState {
-        return currentPlayerFragment()?.getCastPlaybackState() ?: CastPlaybackState()
-    }
-
     fun openAllSeries(seasonType: Int) {
         saveFocusBeforeOverlay()
         val frag = AllSeriesFragment.newInstance(seasonType)
@@ -788,7 +598,7 @@ class MainActivity : AppCompatActivity(), CastPlayerBridge {
             return
         }
         val current = supportFragmentManager.findFragmentById(R.id.container)
-        if (current is SignInFragment && restorePendingAccount(silent = false)) {
+        if (current is SignInFragment && accountSessionController.restorePendingAccount(silent = false)) {
             val targetTab = activeTab ?: TabBarView.Tab.HOME
             tabBarView.selectTab(targetTab)
             handleTabSelection(targetTab)
