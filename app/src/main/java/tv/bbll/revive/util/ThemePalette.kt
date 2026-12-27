@@ -16,7 +16,7 @@ object ThemePalette {
     const val GRAY_BG_HEX = "#FF313131"
 
     fun currentTheme(context: Context): String =
-        PrefUtil.getString(context, AppPreferences.KEY_APP_THEME, "粉红")
+        AppPreferences(context).appTheme
 
     fun isDarkTheme(context: Context): Boolean =
         currentTheme(context) == "黑色"

@@ -214,42 +214,60 @@ class BiliExtApi(private val networkManager: NetworkManager) {
         }
     }
 
-    suspend fun fetchSearchSuggestions(term: String): List<String> = withContext(Dispatchers.IO) {
+    private fun buildWbiUrl(baseUrl: String, params: Map<String, String>): String {
+        val signed = networkManager.signWbiParams(params)
+        val urlBuilder = baseUrl.toHttpUrl().newBuilder()
+        signed.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
+        return urlBuilder.build().toString()
+    }
+
+    private suspend inline fun <T> executeGet(
+        url: String,
+        referer: String? = null,
+        crossinline onHttpError: (Int) -> T,
+        crossinline onException: (Exception) -> T,
+        crossinline onSuccess: (String) -> T
+    ): T = withContext(Dispatchers.IO) {
         try {
-            val url = "https://s.search.bilibili.com/main/suggest".toHttpUrl().newBuilder()
-                .addQueryParameter("term", term)
-                .addQueryParameter("main_ver", "v1")
-                .addQueryParameter("highlight", "")
-                .build()
-            val req = Request.Builder()
-                .url(url)
-                .header("Referer", "https://search.bilibili.com/")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                BiliExtParsers.parseSearchSuggestionsResponse(resp.body?.string().orEmpty())
+            val reqBuilder = Request.Builder().url(url)
+            if (!referer.isNullOrEmpty()) reqBuilder.header("Referer", referer)
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    onHttpError(resp.code)
+                } else {
+                    onSuccess(resp.body?.string().orEmpty())
+                }
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            emptyList()
+        } catch (e: Exception) {
+            onException(e)
         }
     }
 
-    suspend fun fetchLiveHistoryDanmaku(roomId: Long): List<LiveHistoryDm> = withContext(Dispatchers.IO) {
-        try {
-            val req = Request.Builder()
-                .url("https://api.live.bilibili.com/xlive/web-room/v1/dM/gethistory?roomid=$roomId")
-                .header("Referer", "https://live.bilibili.com/$roomId")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                BiliExtParsers.parseLiveHistoryDanmakuResponse(resp.body?.string().orEmpty())
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
-        }
+    suspend fun fetchSearchSuggestions(term: String): List<String> {
+        val url = "https://s.search.bilibili.com/main/suggest".toHttpUrl().newBuilder()
+            .addQueryParameter("term", term)
+            .addQueryParameter("main_ver", "v1")
+            .addQueryParameter("highlight", "")
+            .build()
+            .toString()
+        return executeGet(
+            url = url,
+            referer = "https://search.bilibili.com/",
+            onHttpError = { emptyList() },
+            onException = { emptyList() },
+            onSuccess = { BiliExtParsers.parseSearchSuggestionsResponse(it) }
+        )
     }
+
+    suspend fun fetchLiveHistoryDanmaku(roomId: Long): List<LiveHistoryDm> = executeGet(
+        url = "https://api.live.bilibili.com/xlive/web-room/v1/dM/gethistory?roomid=$roomId",
+        referer = "https://live.bilibili.com/$roomId",
+        onHttpError = { emptyList() },
+        onException = { emptyList() },
+        onSuccess = { BiliExtParsers.parseLiveHistoryDanmakuResponse(it) }
+    )
 
     suspend fun deleteHistory(kid: String): ApiOpResult = postCsrfForm(
         "https://api.bilibili.com/x/v2/history/delete",
@@ -355,10 +373,7 @@ class BiliExtApi(private val networkManager: NetworkManager) {
             params["oid"] = cid.toString()
             if (aid > 0L) params["pid"] = aid.toString()
             params["segment_index"] = segmentIndex.toString()
-            val signed = networkManager.signWbiParams(params)
-            val urlBuilder = "https://api.bilibili.com/x/v2/dm/web/seg.so".toHttpUrl().newBuilder()
-            signed.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
-            val req = Request.Builder().url(urlBuilder.build()).build()
+            val req = Request.Builder().url(buildWbiUrl("https://api.bilibili.com/x/v2/dm/web/seg.so", params)).build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     return@withContext SegDanmakuFetchResult(ok = false)
@@ -387,10 +402,7 @@ class BiliExtApi(private val networkManager: NetworkManager) {
             if (aid != null && aid > 0L) params["aid"] = aid.toString()
             if (!bvid.isNullOrEmpty()) params["bvid"] = bvid
             params["cid"] = cid.toString()
-            val signed = networkManager.signWbiParams(params)
-            val urlBuilder = "https://api.bilibili.com/x/player/wbi/v2".toHttpUrl().newBuilder()
-            signed.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
-            val req = Request.Builder().url(urlBuilder.build()).build()
+            val req = Request.Builder().url(buildWbiUrl("https://api.bilibili.com/x/player/wbi/v2", params)).build()
             val subUrl = client.newCall(req).execute().use { resp ->
                 BiliExtParsers.parseSubtitleListUrl(resp.body?.string().orEmpty())
             }
@@ -413,36 +425,24 @@ class BiliExtApi(private val networkManager: NetworkManager) {
         vmid: Long,
         page: Int = 1,
         pageSize: Int = 20
-    ): FollowersPageResult = withContext(Dispatchers.IO) {
-        if (vmid <= 0L) {
-            return@withContext FollowersPageResult(ok = false, errorMessage = "请先登录")
-        }
-        try {
-            val url = "https://api.bilibili.com/x/relation/followers".toHttpUrl().newBuilder()
-                .addQueryParameter("vmid", vmid.toString())
-                .addQueryParameter("pn", page.coerceAtLeast(1).toString())
-                .addQueryParameter("ps", pageSize.coerceIn(1, 50).toString())
-                .addQueryParameter("order", "desc")
-                .build()
-            val req = Request.Builder()
-                .url(url)
-                .header("Referer", "https://space.bilibili.com/$vmid/fans/fans")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return@withContext FollowersPageResult(
-                        ok = false,
-                        errorMessage = "粉丝列表加载失败 (HTTP ${resp.code})"
-                    )
-                }
-                val body = resp.body?.string().orEmpty()
-                parseFollowersResponse(body, page.coerceAtLeast(1), pageSize.coerceIn(1, 50))
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            FollowersPageResult(ok = false, errorMessage = "粉丝列表加载失败: ${e.message ?: "网络异常"}")
-        }
+    ): FollowersPageResult {
+        if (vmid <= 0L) return FollowersPageResult(ok = false, errorMessage = "请先登录")
+        val safePage = page.coerceAtLeast(1)
+        val safeSize = pageSize.coerceIn(1, 50)
+        val url = "https://api.bilibili.com/x/relation/followers".toHttpUrl().newBuilder()
+            .addQueryParameter("vmid", vmid.toString())
+            .addQueryParameter("pn", safePage.toString())
+            .addQueryParameter("ps", safeSize.toString())
+            .addQueryParameter("order", "desc")
+            .build()
+            .toString()
+        return executeGet(
+            url = url,
+            referer = "https://space.bilibili.com/$vmid/fans/fans",
+            onHttpError = { FollowersPageResult(ok = false, errorMessage = "粉丝列表加载失败 (HTTP $it)") },
+            onException = { FollowersPageResult(ok = false, errorMessage = "粉丝列表加载失败: ${it.message ?: "网络异常"}") },
+            onSuccess = { BiliExtParsers.parseFollowersResponse(it, safePage, safeSize) }
+        )
     }
 
     /**
@@ -452,38 +452,24 @@ class BiliExtApi(private val networkManager: NetworkManager) {
         vmid: Long,
         page: Int = 1,
         pageSize: Int = 50
-    ): FollowersPageResult = withContext(Dispatchers.IO) {
-        if (vmid <= 0L) {
-            return@withContext FollowersPageResult(ok = false, errorMessage = "请先登录")
-        }
-        try {
-            val safePage = page.coerceAtLeast(1)
-            val safeSize = pageSize.coerceIn(1, 50)
-            val url = "https://api.bilibili.com/x/relation/followings".toHttpUrl().newBuilder()
-                .addQueryParameter("vmid", vmid.toString())
-                .addQueryParameter("pn", safePage.toString())
-                .addQueryParameter("ps", safeSize.toString())
-                .addQueryParameter("order", "desc")
-                .build()
-            val req = Request.Builder()
-                .url(url)
-                .header("Referer", "https://space.bilibili.com/$vmid/fans/follow")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return@withContext FollowersPageResult(
-                        ok = false,
-                        errorMessage = "关注列表加载失败 (HTTP ${resp.code})"
-                    )
-                }
-                val body = resp.body?.string().orEmpty()
-                parseFollowersResponse(body, safePage, safeSize)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            FollowersPageResult(ok = false, errorMessage = "关注列表加载失败: ${e.message ?: "网络异常"}")
-        }
+    ): FollowersPageResult {
+        if (vmid <= 0L) return FollowersPageResult(ok = false, errorMessage = "请先登录")
+        val safePage = page.coerceAtLeast(1)
+        val safeSize = pageSize.coerceIn(1, 50)
+        val url = "https://api.bilibili.com/x/relation/followings".toHttpUrl().newBuilder()
+            .addQueryParameter("vmid", vmid.toString())
+            .addQueryParameter("pn", safePage.toString())
+            .addQueryParameter("ps", safeSize.toString())
+            .addQueryParameter("order", "desc")
+            .build()
+            .toString()
+        return executeGet(
+            url = url,
+            referer = "https://space.bilibili.com/$vmid/fans/follow",
+            onHttpError = { FollowersPageResult(ok = false, errorMessage = "关注列表加载失败 (HTTP $it)") },
+            onException = { FollowersPageResult(ok = false, errorMessage = "关注列表加载失败: ${it.message ?: "网络异常"}") },
+            onSuccess = { BiliExtParsers.parseFollowersResponse(it, safePage, safeSize) }
+        )
     }
 
     /**
@@ -493,29 +479,20 @@ class BiliExtApi(private val networkManager: NetworkManager) {
     suspend fun fetchDynamicVideoFeedUps(
         page: Int = 1,
         offset: Long? = null
-    ): DynamicVideoFeedUpsResult = withContext(Dispatchers.IO) {
-        try {
-            val safePage = page.coerceAtLeast(1)
-            val urlBuilder = "https://api.bilibili.com/x/polymer/web-dynamic/desktop/v1/feed/video".toHttpUrl().newBuilder()
-                .addQueryParameter("page", safePage.toString())
-            if (offset != null && offset > 0L) {
-                urlBuilder.addQueryParameter("offset", offset.toString())
-            }
-            val req = Request.Builder()
-                .url(urlBuilder.build())
-                .header("Referer", "https://t.bilibili.com/")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return@withContext DynamicVideoFeedUpsResult(ok = false)
-                }
-                parseDynamicVideoFeedUpsResponse(resp.body?.string().orEmpty())
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            DynamicVideoFeedUpsResult(ok = false)
+    ): DynamicVideoFeedUpsResult {
+        val safePage = page.coerceAtLeast(1)
+        val urlBuilder = "https://api.bilibili.com/x/polymer/web-dynamic/desktop/v1/feed/video".toHttpUrl().newBuilder()
+            .addQueryParameter("page", safePage.toString())
+        if (offset != null && offset > 0L) {
+            urlBuilder.addQueryParameter("offset", offset.toString())
         }
+        return executeGet(
+            url = urlBuilder.build().toString(),
+            referer = "https://t.bilibili.com/",
+            onHttpError = { DynamicVideoFeedUpsResult(ok = false) },
+            onException = { DynamicVideoFeedUpsResult(ok = false) },
+            onSuccess = { BiliExtParsers.parseDynamicVideoFeedUpsResponse(it) }
+        )
     }
 
     /**
@@ -528,25 +505,19 @@ class BiliExtApi(private val networkManager: NetworkManager) {
      * Fetches a user's profile card (name, face, level, vip, following/follower counts)
      * via `x/web-interface/card`.
      */
-    suspend fun fetchUserCard(mid: Long): UserCardInfo? = withContext(Dispatchers.IO) {
-        if (mid <= 0L) return@withContext null
-        try {
-            val url = "https://api.bilibili.com/x/web-interface/card".toHttpUrl().newBuilder()
-                .addQueryParameter("mid", mid.toString())
-                .build()
-            val req = Request.Builder()
-                .url(url)
-                .header("Referer", "https://space.bilibili.com/$mid")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                parseUserCard(resp.body?.string().orEmpty(), mid)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
+    suspend fun fetchUserCard(mid: Long): UserCardInfo? {
+        if (mid <= 0L) return null
+        val url = "https://api.bilibili.com/x/web-interface/card".toHttpUrl().newBuilder()
+            .addQueryParameter("mid", mid.toString())
+            .build()
+            .toString()
+        return executeGet(
+            url = url,
+            referer = "https://space.bilibili.com/$mid",
+            onHttpError = { null },
+            onException = { null },
+            onSuccess = { BiliExtParsers.parseUserCard(it, mid) }
+        )
     }
 
     /**
@@ -557,45 +528,29 @@ class BiliExtApi(private val networkManager: NetworkManager) {
         mid: Long,
         page: Int = 1,
         pageSize: Int = 30
-    ): UserVideosPageResult = withContext(Dispatchers.IO) {
-        if (mid <= 0L) {
-            return@withContext UserVideosPageResult(ok = false, errorMessage = "无效的用户 UID")
+    ): UserVideosPageResult {
+        if (mid <= 0L) return UserVideosPageResult(ok = false, errorMessage = "无效的用户 UID")
+        ensureBuvidCookies()
+        val safePage = page.coerceAtLeast(1)
+        val safePs = pageSize.coerceIn(1, 50)
+        val params = LinkedHashMap<String, String>().apply {
+            put("mid", mid.toString())
+            put("ps", safePs.toString())
+            put("tid", "0")
+            put("pn", safePage.toString())
+            put("keyword", "")
+            put("order", "pubdate")
+            put("platform", "web")
+            put("web_location", "1550101")
+            put("order_avoided", "true")
         }
-        try {
-            ensureBuvidCookies()
-            val safePage = page.coerceAtLeast(1)
-            val safePs = pageSize.coerceIn(1, 50)
-            val params = LinkedHashMap<String, String>()
-            params["mid"] = mid.toString()
-            params["ps"] = safePs.toString()
-            params["tid"] = "0"
-            params["pn"] = safePage.toString()
-            params["keyword"] = ""
-            params["order"] = "pubdate"
-            params["platform"] = "web"
-            params["web_location"] = "1550101"
-            params["order_avoided"] = "true"
-            val signed = networkManager.signWbiParams(params)
-            val urlBuilder = "https://api.bilibili.com/x/space/wbi/arc/search".toHttpUrl().newBuilder()
-            signed.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
-            val req = Request.Builder()
-                .url(urlBuilder.build())
-                .header("Referer", "https://space.bilibili.com/$mid/video")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return@withContext UserVideosPageResult(
-                        ok = false,
-                        errorMessage = "投稿列表加载失败 (HTTP ${resp.code})"
-                    )
-                }
-                parseUserVideosResponse(resp.body?.string().orEmpty(), safePage, safePs)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            UserVideosPageResult(ok = false, errorMessage = "投稿列表加载失败: ${e.message ?: "网络异常"}")
-        }
+        return executeGet(
+            url = buildWbiUrl("https://api.bilibili.com/x/space/wbi/arc/search", params),
+            referer = "https://space.bilibili.com/$mid/video",
+            onHttpError = { UserVideosPageResult(ok = false, errorMessage = "投稿列表加载失败 (HTTP $it)") },
+            onException = { UserVideosPageResult(ok = false, errorMessage = "投稿列表加载失败: ${it.message ?: "网络异常"}") },
+            onSuccess = { BiliExtParsers.parseUserVideosResponse(it, safePage, safePs) }
+        )
     }
 
     /**
@@ -604,37 +559,21 @@ class BiliExtApi(private val networkManager: NetworkManager) {
     suspend fun fetchUserSpaceDynamics(
         mid: Long,
         offset: String = ""
-    ): SpaceDynamicPageResult = withContext(Dispatchers.IO) {
-        if (mid <= 0L) {
-            return@withContext SpaceDynamicPageResult(ok = false, errorMessage = "无效的用户 UID")
+    ): SpaceDynamicPageResult {
+        if (mid <= 0L) return SpaceDynamicPageResult(ok = false, errorMessage = "无效的用户 UID")
+        val params = LinkedHashMap<String, String>().apply {
+            put("host_mid", mid.toString())
+            if (offset.isNotEmpty()) put("offset", offset)
+            put("timezone_offset", "-480")
+            put("features", "itemOpusStyle")
         }
-        try {
-            val params = LinkedHashMap<String, String>()
-            params["host_mid"] = mid.toString()
-            if (offset.isNotEmpty()) params["offset"] = offset
-            params["timezone_offset"] = "-480"
-            params["features"] = "itemOpusStyle"
-            val signed = networkManager.signWbiParams(params)
-            val urlBuilder = "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space".toHttpUrl().newBuilder()
-            signed.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
-            val req = Request.Builder()
-                .url(urlBuilder.build())
-                .header("Referer", "https://space.bilibili.com/$mid/dynamic")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return@withContext SpaceDynamicPageResult(
-                        ok = false,
-                        errorMessage = "动态加载失败 (HTTP ${resp.code})"
-                    )
-                }
-                parseSpaceDynamicsResponse(resp.body?.string().orEmpty())
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            SpaceDynamicPageResult(ok = false, errorMessage = "动态加载失败: ${e.message ?: "网络异常"}")
-        }
+        return executeGet(
+            url = buildWbiUrl("https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space", params),
+            referer = "https://space.bilibili.com/$mid/dynamic",
+            onHttpError = { SpaceDynamicPageResult(ok = false, errorMessage = "动态加载失败 (HTTP $it)") },
+            onException = { SpaceDynamicPageResult(ok = false, errorMessage = "动态加载失败: ${it.message ?: "网络异常"}") },
+            onSuccess = { BiliExtParsers.parseSpaceDynamicsResponse(it) }
+        )
     }
 
     /**
@@ -645,34 +584,23 @@ class BiliExtApi(private val networkManager: NetworkManager) {
         mid: Long,
         page: Int = 1,
         pageSize: Int = 20
-    ): CollectionsPageResult = withContext(Dispatchers.IO) {
-        if (mid <= 0L) {
-            return@withContext CollectionsPageResult(ok = false, errorMessage = "无效的用户 UID")
-        }
-        try {
-            val url = "https://api.bilibili.com/x/polymer/web-space/seasons_series_list".toHttpUrl().newBuilder()
-                .addQueryParameter("mid", mid.toString())
-                .addQueryParameter("page_num", page.coerceAtLeast(1).toString())
-                .addQueryParameter("page_size", pageSize.coerceIn(1, 20).toString())
-                .build()
-            val req = Request.Builder()
-                .url(url)
-                .header("Referer", "https://space.bilibili.com/$mid/channel/collectiondetail")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return@withContext CollectionsPageResult(
-                        ok = false,
-                        errorMessage = "合集与系列加载失败 (HTTP ${resp.code})"
-                    )
-                }
-                parseSeasonsSeriesResponse(resp.body?.string().orEmpty(), page.coerceAtLeast(1), pageSize.coerceIn(1, 20))
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            CollectionsPageResult(ok = false, errorMessage = "合集与系列加载失败: ${e.message ?: "网络异常"}")
-        }
+    ): CollectionsPageResult {
+        if (mid <= 0L) return CollectionsPageResult(ok = false, errorMessage = "无效的用户 UID")
+        val safePage = page.coerceAtLeast(1)
+        val safeSize = pageSize.coerceIn(1, 20)
+        val url = "https://api.bilibili.com/x/polymer/web-space/seasons_series_list".toHttpUrl().newBuilder()
+            .addQueryParameter("mid", mid.toString())
+            .addQueryParameter("page_num", safePage.toString())
+            .addQueryParameter("page_size", safeSize.toString())
+            .build()
+            .toString()
+        return executeGet(
+            url = url,
+            referer = "https://space.bilibili.com/$mid/channel/collectiondetail",
+            onHttpError = { CollectionsPageResult(ok = false, errorMessage = "合集与系列加载失败 (HTTP $it)") },
+            onException = { CollectionsPageResult(ok = false, errorMessage = "合集与系列加载失败: ${it.message ?: "网络异常"}") },
+            onSuccess = { BiliExtParsers.parseSeasonsSeriesResponse(it, safePage, safeSize) }
+        )
     }
 
     /**
@@ -684,47 +612,37 @@ class BiliExtApi(private val networkManager: NetworkManager) {
         isSeason: Boolean,
         page: Int = 1,
         pageSize: Int = 20
-    ): CollectionVideosPageResult = withContext(Dispatchers.IO) {
+    ): CollectionVideosPageResult {
         if (mid <= 0L || collectionId <= 0L) {
-            return@withContext CollectionVideosPageResult(ok = false, errorMessage = "无效的合集参数")
+            return CollectionVideosPageResult(ok = false, errorMessage = "无效的合集参数")
         }
-        try {
-            val url = if (isSeason) {
-                "https://api.bilibili.com/x/polymer/web-space/seasons_archives_list".toHttpUrl().newBuilder()
-                    .addQueryParameter("mid", mid.toString())
-                    .addQueryParameter("season_id", collectionId.toString())
-                    .addQueryParameter("sort_reverse", "false")
-                    .addQueryParameter("page_num", page.coerceAtLeast(1).toString())
-                    .addQueryParameter("page_size", pageSize.coerceIn(1, 30).toString())
-                    .build()
-            } else {
-                "https://api.bilibili.com/x/series/archives".toHttpUrl().newBuilder()
-                    .addQueryParameter("mid", mid.toString())
-                    .addQueryParameter("series_id", collectionId.toString())
-                    .addQueryParameter("only_normal", "true")
-                    .addQueryParameter("sort", "desc")
-                    .addQueryParameter("pn", page.coerceAtLeast(1).toString())
-                    .addQueryParameter("ps", pageSize.coerceIn(1, 30).toString())
-                    .build()
-            }
-            val req = Request.Builder()
-                .url(url)
-                .header("Referer", "https://space.bilibili.com/$mid")
+        val safePage = page.coerceAtLeast(1)
+        val safeSize = pageSize.coerceIn(1, 30)
+        val url = if (isSeason) {
+            "https://api.bilibili.com/x/polymer/web-space/seasons_archives_list".toHttpUrl().newBuilder()
+                .addQueryParameter("mid", mid.toString())
+                .addQueryParameter("season_id", collectionId.toString())
+                .addQueryParameter("sort_reverse", "false")
+                .addQueryParameter("page_num", safePage.toString())
+                .addQueryParameter("page_size", safeSize.toString())
                 .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return@withContext CollectionVideosPageResult(
-                        ok = false,
-                        errorMessage = "合集视频加载失败 (HTTP ${resp.code})"
-                    )
-                }
-                parseCollectionVideosResponse(resp.body?.string().orEmpty(), page.coerceAtLeast(1), pageSize.coerceIn(1, 30))
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            CollectionVideosPageResult(ok = false, errorMessage = "合集视频加载失败: ${e.message ?: "网络异常"}")
-        }
+        } else {
+            "https://api.bilibili.com/x/series/archives".toHttpUrl().newBuilder()
+                .addQueryParameter("mid", mid.toString())
+                .addQueryParameter("series_id", collectionId.toString())
+                .addQueryParameter("only_normal", "true")
+                .addQueryParameter("sort", "desc")
+                .addQueryParameter("pn", safePage.toString())
+                .addQueryParameter("ps", safeSize.toString())
+                .build()
+        }.toString()
+        return executeGet(
+            url = url,
+            referer = "https://space.bilibili.com/$mid",
+            onHttpError = { CollectionVideosPageResult(ok = false, errorMessage = "合集视频加载失败 (HTTP $it)") },
+            onException = { CollectionVideosPageResult(ok = false, errorMessage = "合集视频加载失败: ${it.message ?: "网络异常"}") },
+            onSuccess = { BiliExtParsers.parseCollectionVideosResponse(it, safePage, safeSize) }
+        )
     }
 
     private suspend fun postCsrfForm(url: String, fields: Map<String, String>): ApiOpResult =
@@ -750,45 +668,4 @@ class BiliExtApi(private val networkManager: NetworkManager) {
                 ApiOpResult(false, "操作失败: ${e.message ?: "网络异常"}")
             }
         }
-
-    companion object {
-        internal fun parseCommentsResponse(body: String, page: Int): CommentPageResult =
-            BiliExtParsers.parseCommentsResponse(body, page)
-
-        internal fun parseCommentThreadResponse(
-            body: String,
-            rootComment: CommentEntry,
-            page: Int
-        ): CommentPageResult = BiliExtParsers.parseCommentThreadResponse(body, rootComment, page)
-
-        internal fun parseSubtitleListUrl(body: String): String =
-            BiliExtParsers.parseSubtitleListUrl(body)
-
-        internal fun parseSubtitleCues(body: String): List<SubtitleCue> =
-            BiliExtParsers.parseSubtitleCues(body)
-
-        internal fun parseFollowersResponse(body: String, page: Int, pageSize: Int): FollowersPageResult =
-            BiliExtParsers.parseFollowersResponse(body, page, pageSize)
-
-        internal fun parseUserCardLevel(body: String): Int =
-            BiliExtParsers.parseUserCardLevel(body)
-
-        internal fun parseUserCard(body: String, fallbackMid: Long): UserCardInfo? =
-            BiliExtParsers.parseUserCard(body, fallbackMid)
-
-        internal fun parseSpaceDynamicsResponse(body: String): SpaceDynamicPageResult =
-            BiliExtParsers.parseSpaceDynamicsResponse(body)
-
-        internal fun parseSeasonsSeriesResponse(body: String, page: Int, pageSize: Int): CollectionsPageResult =
-            BiliExtParsers.parseSeasonsSeriesResponse(body, page, pageSize)
-
-        internal fun parseCollectionVideosResponse(body: String, page: Int, pageSize: Int): CollectionVideosPageResult =
-            BiliExtParsers.parseCollectionVideosResponse(body, page, pageSize)
-
-        internal fun parseUserVideosResponse(body: String, page: Int, pageSize: Int): UserVideosPageResult =
-            BiliExtParsers.parseUserVideosResponse(body, page, pageSize)
-
-        internal fun parseDynamicVideoFeedUpsResponse(body: String): DynamicVideoFeedUpsResult =
-            BiliExtParsers.parseDynamicVideoFeedUpsResponse(body)
-    }
 }

@@ -49,7 +49,7 @@ class BiliExtParsersTest {
             }
         """.trimIndent()
 
-        val res = BiliExtApi.parseCommentsResponse(json, page = 1)
+        val res = BiliExtParsers.parseCommentsResponse(json, page = 1)
         assertTrue(res.ok)
         assertEquals(42, res.totalCount)
         assertEquals(3, res.totalPages)
@@ -83,7 +83,7 @@ class BiliExtParsersTest {
               }
             }
         """.trimIndent()
-        assertEquals("https://aisubtitle.hdslb.com/zh.json", BiliExtApi.parseSubtitleListUrl(json))
+        assertEquals("https://aisubtitle.hdslb.com/zh.json", BiliExtParsers.parseSubtitleListUrl(json))
     }
 
     @Test
@@ -98,7 +98,7 @@ class BiliExtParsersTest {
               ]
             }
         """.trimIndent()
-        val cues = BiliExtApi.parseSubtitleCues(json)
+        val cues = BiliExtParsers.parseSubtitleCues(json)
         assertEquals(2, cues.size)
         assertEquals(1000L, cues[0].fromMs)
         assertEquals("第一句", cues[0].content)
@@ -144,7 +144,7 @@ class BiliExtParsersTest {
               }
             }
         """.trimIndent()
-        val res = BiliExtApi.parseDynamicVideoFeedUpsResponse(json)
+        val res = BiliExtParsers.parseDynamicVideoFeedUpsResponse(json)
         assertTrue(res.ok)
         assertTrue(res.hasMore)
         assertEquals(987654321L, res.offset)
@@ -158,7 +158,7 @@ class BiliExtParsersTest {
         assertEquals("https://i0.hdslb.com/b.jpg", res.entries[1].face)
         assertEquals(1700000100L, res.entries[1].latestPubTime)
 
-        assertFalse(BiliExtApi.parseDynamicVideoFeedUpsResponse("""{"code":-101}""").ok)
-        assertFalse(BiliExtApi.parseDynamicVideoFeedUpsResponse("").ok)
+        assertFalse(BiliExtParsers.parseDynamicVideoFeedUpsResponse("""{"code":-101}""").ok)
+        assertFalse(BiliExtParsers.parseDynamicVideoFeedUpsResponse("").ok)
     }
 }

@@ -1,7 +1,10 @@
 package tv.bbll.revive.cast
 
 import android.util.Base64
-import org.json.JSONObject
+import com.google.gson.JsonParser
+import tv.bbll.revive.network.GsonExt.optInt
+import tv.bbll.revive.network.GsonExt.optLong
+import tv.bbll.revive.network.GsonExt.optStr
 import java.io.ByteArrayOutputStream
 import java.util.zip.Inflater
 import javax.crypto.Cipher
@@ -36,17 +39,17 @@ object NvaExtDecoder {
             val jsonStr = String(inflateRaw(compressed), Charsets.UTF_8)
             CastDebugLog.log("NVA-DEC", "解密 _nva_ext_ 成功: $jsonStr")
 
-            val obj = JSONObject(jsonStr)
+            val obj = JsonParser.parseString(jsonStr).asJsonObject
             val aid = obj.optLong("aid", 0L)
             val cid = obj.optLong("cid", 0L)
-            val bvid = obj.optString("bvid", "").trim()
+            val bvid = obj.optStr("bvid").trim()
             val epId = obj.optLong("eid", 0L).takeIf { it > 0L } ?: obj.optLong("ep_id", 0L)
             val seasonId = obj.optLong("sid", 0L).takeIf { it > 0L } ?: obj.optLong("season_id", 0L)
             val roomId = obj.optLong("roomId", 0L).takeIf { it > 0L } ?: obj.optLong("room_id", 0L)
             val contentType = obj.optInt("ct", 0)
             val qn = obj.optInt("userDesireQn", 0).takeIf { it > 0 } ?: obj.optInt("qn", 0).takeIf { it > 0 }
             val startPos = obj.optLong("startPos", 0L).takeIf { it > 0L } ?: obj.optLong("progress", 0L)
-            val title = obj.optString("title", "").trim().ifEmpty { fallbackTitle }
+            val title = obj.optStr("title").trim().ifEmpty { fallbackTitle }
 
             CastPlayRequest(
                 aid = aid,

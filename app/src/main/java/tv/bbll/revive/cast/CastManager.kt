@@ -4,12 +4,15 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import tv.bbll.revive.R
 import tv.bbll.revive.data.prefs.AppPreferences
+import tv.bbll.revive.network.GsonExt.optStr
 import tv.bbll.revive.util.LanNetworkUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.UUID
 
@@ -28,6 +31,12 @@ class CastManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var bridgeRef: WeakReference<CastPlayerBridge>? = null
+
+    private val debugConsoleHtml: String by lazy {
+        runCatching {
+            context.resources.openRawResource(R.raw.debug_console).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrDefault("<html><body>BBLL Revive Debug</body></html>")
+    }
 
     private var tcpServer: CastTcpServer? = null
     private var ssdpServer: SsdpServer? = null
@@ -115,6 +124,7 @@ class CastManager(
             hostIpProvider = { currentIp.ifEmpty { resolveLanIpv4().also { currentIp = it } } },
             friendlyNameProvider = { getDeviceName() },
             uuidProvider = { getDeviceUuid() },
+            debugHtmlProvider = { debugConsoleHtml },
             onNvaCommand = ::handleNvaCommand,
             onSoapAction = ::handleSoapAction
         )
@@ -219,10 +229,10 @@ class CastManager(
 
             normalized.equals("GetVolume", ignoreCase = true) -> {
                 val vol = getSystemVolumePercent()
-                JSONObject().apply {
-                    put("volume", vol)
-                    put("currentVolume", vol)
-                    put("code", 0)
+                JsonObject().apply {
+                    addProperty("volume", vol)
+                    addProperty("currentVolume", vol)
+                    addProperty("code", 0)
                 }.toString()
             }
 
@@ -256,22 +266,22 @@ class CastManager(
                 normalized.equals("GetTransportInfo", ignoreCase = true) ||
                 normalized.equals("GetMediaInfo", ignoreCase = true) -> {
                 val state = bridge?.getCastPlaybackState() ?: CastPlaybackState()
-                JSONObject().apply {
-                    put("code", 0)
-                    put("playStatus", state.status)
-                    put("status", state.status)
-                    put("state", state.dlnaTransportState)
-                    put("position", state.positionMs / 1000L)
-                    put("currentPosition", state.positionMs / 1000L)
-                    put("duration", state.durationMs / 1000L)
-                    put("speed", state.speed.toDouble())
-                    put("volume", getSystemVolumePercent())
-                    put("danmakuSwitch", state.danmakuEnabled)
-                    put("aid", state.aid)
-                    put("bvid", state.bvid)
-                    put("cid", state.cid)
-                    put("epId", state.epId)
-                    put("title", state.title)
+                JsonObject().apply {
+                    addProperty("code", 0)
+                    addProperty("playStatus", state.status)
+                    addProperty("status", state.status)
+                    addProperty("state", state.dlnaTransportState)
+                    addProperty("position", state.positionMs / 1000L)
+                    addProperty("currentPosition", state.positionMs / 1000L)
+                    addProperty("duration", state.durationMs / 1000L)
+                    addProperty("speed", state.speed.toDouble())
+                    addProperty("volume", getSystemVolumePercent())
+                    addProperty("danmakuSwitch", state.danmakuEnabled)
+                    addProperty("aid", state.aid)
+                    addProperty("bvid", state.bvid)
+                    addProperty("cid", state.cid)
+                    addProperty("epId", state.epId)
+                    addProperty("title", state.title)
                 }.toString()
             }
 
@@ -301,9 +311,9 @@ class CastManager(
         val msgMatch = Regex("<Message[^>]*>(.*?)</Message>", RegexOption.DOT_MATCHES_ALL).find(body)
         if (msgMatch != null) {
             val rawMsg = unescapeXml(msgMatch.groupValues[1]).trim()
-            val json = runCatching { JSONObject(rawMsg) }.getOrNull()
-            val cmd = json?.optString("action").orEmpty()
-                .ifEmpty { json?.optString("command").orEmpty() }
+            val json = runCatching { JsonParser.parseString(rawMsg).asJsonObject }.getOrNull()
+            val cmd = json?.optStr("action").orEmpty()
+                .ifEmpty { json?.optStr("command").orEmpty() }
                 .ifEmpty { actionName }
             val resp = handleNvaCommand(cmd, rawMsg, clientIp)
             return CastXmlTemplates.buildSoapResponse(
@@ -533,7 +543,10 @@ class CastManager(
     }
 
     private fun okJson(code: Int = 0, msg: String = "ok"): String =
-        JSONObject().put("code", code).put("message", msg).toString()
+        JsonObject().apply {
+            addProperty("code", code)
+            addProperty("message", msg)
+        }.toString()
 
     private fun formatHms(totalSec: Long): String = CastPayloadParser.formatHms(totalSec)
 

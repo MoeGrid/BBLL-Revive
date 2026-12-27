@@ -9,10 +9,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import tv.bbll.revive.R
 import tv.bbll.revive.util.LanNetworkUtils
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.ServerSocket
@@ -107,9 +107,9 @@ class LanSearchServer(
                         writeResponse(s, "200 OK", "text/html; charset=utf-8", htmlContent)
                     }
                     "/api/state" -> {
-                        val json = JSONObject().apply {
-                            put("hot", JSONArray(getHotWords()))
-                            put("history", JSONArray(getHistory()))
+                        val json = JsonObject().apply {
+                            add("hot", toJsonArray(getHotWords()))
+                            add("history", toJsonArray(getHistory()))
                         }
                         writeJson(s, json)
                     }
@@ -123,9 +123,9 @@ class LanSearchServer(
                         } else {
                             getHistory()
                         }
-                        val json = JSONObject().apply {
-                            put("ok", kw.isNotEmpty())
-                            put("history", JSONArray(updatedHistory))
+                        val json = JsonObject().apply {
+                            addProperty("ok", kw.isNotEmpty())
+                            add("history", toJsonArray(updatedHistory))
                         }
                         writeJson(s, json)
                     }
@@ -135,17 +135,17 @@ class LanSearchServer(
                             mainHandler.post { onHistoryDelete(kw) }
                         }
                         val updatedHistory = getHistory().filter { it != kw }
-                        val json = JSONObject().apply {
-                            put("ok", true)
-                            put("history", JSONArray(updatedHistory))
+                        val json = JsonObject().apply {
+                            addProperty("ok", true)
+                            add("history", toJsonArray(updatedHistory))
                         }
                         writeJson(s, json)
                     }
                     "/history-clear" -> {
                         mainHandler.post { onHistoryClear() }
-                        val json = JSONObject().apply {
-                            put("ok", true)
-                            put("history", JSONArray())
+                        val json = JsonObject().apply {
+                            addProperty("ok", true)
+                            add("history", JsonArray())
                         }
                         writeJson(s, json)
                     }
@@ -176,7 +176,10 @@ class LanSearchServer(
         return ""
     }
 
-    private fun writeJson(socket: Socket, json: JSONObject) {
+    private fun toJsonArray(items: List<String>): JsonArray =
+        JsonArray().apply { items.forEach { add(it) } }
+
+    private fun writeJson(socket: Socket, json: JsonObject) {
         writeResponse(
             socket,
             "200 OK",

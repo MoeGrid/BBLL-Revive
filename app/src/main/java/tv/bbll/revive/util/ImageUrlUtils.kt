@@ -41,7 +41,7 @@ object ImageUrlUtils {
      * Resolves Bilibili WebP thumbnail sizing for 16:9 landscape video cards respecting imageQualityLevel.
      */
     fun videoThumb(context: Context, rawUrl: String?): SizedUrl {
-        val level = PrefUtil.getInt(context, AppPreferences.KEY_IMAGE_QUALITY, 1)
+        val level = AppPreferences(context).imageQualityLevel
         return videoThumb(rawUrl, level)
     }
 
@@ -61,7 +61,7 @@ object ImageUrlUtils {
      * Resolves Bilibili WebP thumbnail sizing for 3:4 vertical poster cards respecting imageQualityLevel.
      */
     fun posterThumb(context: Context, rawUrl: String?): SizedUrl {
-        val level = PrefUtil.getInt(context, AppPreferences.KEY_IMAGE_QUALITY, 1)
+        val level = AppPreferences(context).imageQualityLevel
         return posterThumb(rawUrl, level)
     }
 

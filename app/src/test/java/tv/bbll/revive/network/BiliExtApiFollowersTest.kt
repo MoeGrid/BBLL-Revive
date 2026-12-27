@@ -37,7 +37,7 @@ class BiliExtApiFollowersTest {
             }
         """.trimIndent()
 
-        val result = BiliExtApi.parseFollowersResponse(json, page = 1, pageSize = 20)
+        val result = BiliExtParsers.parseFollowersResponse(json, page = 1, pageSize = 20)
         assertTrue(result.ok)
         assertEquals(25, result.total)
         assertTrue(result.hasMore)
@@ -72,7 +72,7 @@ class BiliExtApiFollowersTest {
             }
         """.trimIndent()
 
-        val result = BiliExtApi.parseFollowersResponse(json, page = 1, pageSize = 20)
+        val result = BiliExtParsers.parseFollowersResponse(json, page = 1, pageSize = 20)
         assertTrue(result.ok)
         assertFalse(result.hasMore)
         assertEquals(2, result.entries.size)
@@ -82,7 +82,7 @@ class BiliExtApiFollowersTest {
 
     @Test
     fun parseFollowersResponse_handlesApiErrorAndMalformedJson() {
-        val apiErr = BiliExtApi.parseFollowersResponse(
+        val apiErr = BiliExtParsers.parseFollowersResponse(
             """{"code":22115,"message":"用户已设置隐私，无法查看"}""",
             page = 1,
             pageSize = 20
@@ -90,7 +90,7 @@ class BiliExtApiFollowersTest {
         assertFalse(apiErr.ok)
         assertEquals("用户已设置隐私，无法查看", apiErr.errorMessage)
 
-        val badJson = BiliExtApi.parseFollowersResponse("not-json", page = 1, pageSize = 20)
+        val badJson = BiliExtParsers.parseFollowersResponse("not-json", page = 1, pageSize = 20)
         assertFalse(badJson.ok)
         assertTrue(badJson.errorMessage.isNotEmpty())
     }
@@ -98,16 +98,16 @@ class BiliExtApiFollowersTest {
     @Test
     fun parseUserCardLevel_parsesLevelAndHandlesErrors() {
         val okJson = """{"code":0,"data":{"follower":1234,"archive_count":56,"card":{"mid":"1001","name":"测试UP","face":"http://a.jpg","attention":78,"level_info":{"current_level":6},"vip":{"status":1,"label":{"text":"年度大会员"}}}}}"""
-        assertEquals(6, BiliExtApi.parseUserCardLevel(okJson))
-        val card = BiliExtApi.parseUserCard(okJson, 1001L)!!
+        assertEquals(6, BiliExtParsers.parseUserCardLevel(okJson))
+        val card = BiliExtParsers.parseUserCard(okJson, 1001L)!!
         assertEquals("测试UP", card.name)
         assertEquals(1234L, card.follower)
         assertEquals(78L, card.following)
         assertEquals("年度大会员", card.vipLabel)
 
         val errJson = """{"code":-404,"message":"not found"}"""
-        assertEquals(-1, BiliExtApi.parseUserCardLevel(errJson))
-        assertEquals(-1, BiliExtApi.parseUserCardLevel("invalid"))
+        assertEquals(-1, BiliExtParsers.parseUserCardLevel(errJson))
+        assertEquals(-1, BiliExtParsers.parseUserCardLevel("invalid"))
     }
 
     @Test
@@ -171,7 +171,7 @@ class BiliExtApiFollowersTest {
               }
             }
         """.trimIndent()
-        val res = BiliExtApi.parseSpaceDynamicsResponse(json)
+        val res = BiliExtParsers.parseSpaceDynamicsResponse(json)
         assertTrue(res.ok)
         assertTrue(res.hasMore)
         assertEquals("999888", res.nextOffset)
@@ -211,7 +211,7 @@ class BiliExtApiFollowersTest {
               }
             }
         """.trimIndent()
-        val listRes = BiliExtApi.parseSeasonsSeriesResponse(listJson, 1, 20)
+        val listRes = BiliExtParsers.parseSeasonsSeriesResponse(listJson, 1, 20)
         assertTrue(listRes.ok)
         assertFalse(listRes.hasMore)
         assertEquals(2, listRes.entries.size)
@@ -231,7 +231,7 @@ class BiliExtApiFollowersTest {
               }
             }
         """.trimIndent()
-        val vidRes = BiliExtApi.parseCollectionVideosResponse(vidJson, 1, 20)
+        val vidRes = BiliExtParsers.parseCollectionVideosResponse(vidJson, 1, 20)
         assertTrue(vidRes.ok)
         assertEquals(1, vidRes.entries.size)
         assertEquals("BV1test", vidRes.entries[0].bvid)
@@ -263,7 +263,7 @@ class BiliExtApiFollowersTest {
               }
             }
         """.trimIndent()
-        val res = BiliExtApi.parseUserVideosResponse(json, page = 1, pageSize = 30)
+        val res = BiliExtParsers.parseUserVideosResponse(json, page = 1, pageSize = 30)
         assertTrue(res.ok)
         assertEquals(875, res.total)
         assertTrue(res.hasMore)

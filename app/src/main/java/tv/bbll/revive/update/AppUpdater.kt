@@ -21,10 +21,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.google.gson.JsonParser
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
 import tv.bbll.revive.BuildConfig
+import tv.bbll.revive.network.GsonExt.optArr
+import tv.bbll.revive.network.GsonExt.optLong
+import tv.bbll.revive.network.GsonExt.optStr
 import tv.bbll.revive.ui.dialog.TvDialogs
 import tv.bbll.revive.util.FormatUtils
 import tv.bbll.revive.util.ThemePalette
@@ -97,17 +100,17 @@ class AppUpdater(private val httpClient: OkHttpClient) {
 
         val apiCode: Int = httpClient.newCall(apiReq).execute().use { resp ->
             if (resp.code == 200) {
-                val json = JSONObject(resp.body?.string().orEmpty())
-                latestTag = json.optString("tag_name", "").trim()
-                notes = json.optString("body", "").trim()
-                htmlUrl = json.optString("html_url", htmlUrl)
-                val assets = json.optJSONArray("assets")
+                val json = JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
+                latestTag = json.optStr("tag_name").trim()
+                notes = json.optStr("body").trim()
+                htmlUrl = json.optStr("html_url", htmlUrl)
+                val assets = json.optArr("assets")
                 if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.optJSONObject(i) ?: continue
-                        val name = asset.optString("name", "")
+                    for (el in assets) {
+                        val asset = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                        val name = asset.optStr("name")
                         if (name.endsWith(".apk", ignoreCase = true)) {
-                            apkUrl = asset.optString("browser_download_url", "")
+                            apkUrl = asset.optStr("browser_download_url")
                             apkSize = asset.optLong("size", 0L)
                             break
                         }
