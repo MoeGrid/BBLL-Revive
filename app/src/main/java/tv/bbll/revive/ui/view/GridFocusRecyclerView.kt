@@ -207,7 +207,7 @@ class GridFocusRecyclerView @JvmOverloads constructor(
 
         return when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (currentPos >= count - span * 3) {
+                if (currentPos >= count - span * 4) {
                     onRequestLoadMore?.invoke()
                 }
                 if (event.repeatCount > 0) {
@@ -383,17 +383,20 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         lastAdapterPos = safePos
         onPositionFocused?.invoke(safePos)
 
+        val approxRowH = getChildAt(0)?.height?.takeIf { it > 0 } ?: (height / 3).coerceAtLeast(1)
+        val lookahead = (approxRowH * 0.35f).toInt().coerceIn(0, (height / 5).coerceAtLeast(0))
+        val span = (layoutManager as? GridLayoutManager)?.spanCount?.coerceAtLeast(1) ?: 1
+        val isFirstRow = safePos < span
+
         val vh = findViewHolderForAdapterPosition(safePos)
         if (vh != null) {
             val itemView = vh.itemView
             requestFocusWithoutAutoScroll(itemView)
             stopScroll()
-            val lookahead = (itemView.height * 0.35f).toInt().coerceIn(0, (height / 5).coerceAtLeast(0))
-            val span = (layoutManager as? GridLayoutManager)?.spanCount?.coerceAtLeast(1) ?: 1
-            val isFirstRow = safePos < span
-            val isLastRow = safePos / span >= (count - 1) / span
             val minTop = paddingTop + if (!movingDown && !isFirstRow) lookahead else 0
-            val maxBottom = height - paddingBottom - if (movingDown && !isLastRow) lookahead else 0
+            // Always keep consistent lookahead on downward scroll (RecyclerView naturally clamps
+            // at the true end of the list), preventing layout jumps as new pages append.
+            val maxBottom = height - paddingBottom - if (movingDown) lookahead else 0
             if (itemView.top < minTop) {
                 scrollBy(0, itemView.top - minTop)
             } else if (itemView.bottom > maxBottom) {
@@ -405,7 +408,17 @@ class GridFocusRecyclerView @JvmOverloads constructor(
         val aliveCheck = isHostAlive ?: { isAttachedToWindow }
         onPendingScrollTargetChanged?.invoke(safePos)
         holdFocusOnSelf()
-        scrollToPosition(safePos)
+        val lm = layoutManager as? LinearLayoutManager
+        if (lm != null && height > 0) {
+            val targetTop = if (movingDown) {
+                (height - paddingBottom - lookahead - approxRowH).coerceAtLeast(paddingTop)
+            } else {
+                paddingTop + if (!isFirstRow) lookahead else 0
+            }
+            lm.scrollToPositionWithOffset(safePos, targetTop)
+        } else {
+            scrollToPosition(safePos)
+        }
         focusPositionAfterLayout(
             targetPos = safePos,
             attempt = 0,
